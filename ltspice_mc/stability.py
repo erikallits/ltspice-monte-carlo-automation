@@ -312,8 +312,37 @@ def _polynomial_to_latex(coeffs: Sequence[float], variable: str = "s", sig_figs:
     return latex
 
 
+def _characteristic_omega(num_coeffs: Sequence[float], den_coeffs: Sequence[float]) -> Optional[float]:
+    """Geometric mean of the magnitudes of all non-zero roots of N(s) and D(s): the
+    frequency scale at which the polynomial terms should be compared with each other."""
+    mags: List[float] = []
+    for c in (num_coeffs, den_coeffs):
+        c = np.trim_zeros(np.asarray(c, dtype=float), "f")
+        if len(c) > 1 and np.all(np.isfinite(c)):
+            mags += [abs(r) for r in np.roots(c) if abs(r) > 0]
+    return float(np.exp(np.mean(np.log(mags)))) if mags else None
+
+
+def _prune_negligible_terms(coeffs: Sequence[float], omega_c: Optional[float], rel_tol: float = 1e-8) -> List[float]:
+    """Zeroes INTERIOR coefficients whose term c_k * omega_c**k is below `rel_tol` of the
+    largest term at the characteristic frequency omega_c. Scale-aware (a fixed absolute or
+    relative cut-off is not, because coefficients span many decades): it removes fit
+    round-off such as -8e-7*s next to 1e8, never a genuinely small but significant term.
+    The leading and constant terms are always kept, so the order never changes."""
+    c = list(coeffs)
+    if omega_c is None or len(c) < 3:
+        return c
+    n = len(c)
+    mag = [abs(v) * omega_c ** (n - 1 - i) for i, v in enumerate(c)]
+    peak = max(mag)
+    if peak <= 0:
+        return c
+    return [v if (i in (0, n - 1) or mag[i] >= rel_tol * peak) else 0.0 for i, v in enumerate(c)]
+
+
 def transfer_function_to_latex(
     num_coeffs: Sequence[float], den_coeffs: Sequence[float], variable: str = "s", sig_figs: int = 4,
+    drop_negligible: bool = True,
 ) -> str:
     """
     Renders H(s) = N(s)/D(s) as a LaTeX string, generated entirely from the
@@ -323,7 +352,15 @@ def transfer_function_to_latex(
     6th-order fit produce correspondingly different output automatically.
     Compatible with matplotlib mathtext (wrap in `$...$`) as well as a real
     LaTeX renderer -- see visualization.plot_transfer_function_latex().
+
+    drop_negligible (default True): interior terms smaller than 1e-8 of the largest term
+    at the characteristic frequency are omitted from the DISPLAY only (they are fit
+    round-off, e.g. -8e-7*s beside 1e8); the coefficients themselves are never changed.
     """
+    if drop_negligible:
+        omega_c = _characteristic_omega(num_coeffs, den_coeffs)
+        num_coeffs = _prune_negligible_terms(num_coeffs, omega_c)
+        den_coeffs = _prune_negligible_terms(den_coeffs, omega_c)
     num_latex = _polynomial_to_latex(num_coeffs, variable, sig_figs)
     den_latex = _polynomial_to_latex(den_coeffs, variable, sig_figs)
     return f"\\mathrm{{H}}({variable}) = \\frac{{{num_latex}}}{{{den_latex}}}"

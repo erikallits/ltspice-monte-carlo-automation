@@ -8,7 +8,7 @@ overlays, and a compact statistical-summary dashboard with yield annotation.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -545,6 +545,60 @@ def plot_analytical_vs_empirical(
     ax_s.grid(alpha=0.3)
     ax_s.legend(fontsize=8, loc="best")
     fig.suptitle(title, fontsize=12, fontweight="bold")
+    if save_path:
+        fig.savefig(save_path, dpi=150, bbox_inches="tight")
+    return fig
+
+
+def plot_transfer_function_equations(
+    panels: Sequence[Tuple[str, str]],
+    title: str = "Transfer function: analytical (from the schematic) vs empirical (fitted)",
+    subtitle: Optional[str] = None,
+    fontsize: float = 16.0,
+    save_path: Optional[Union[str, Path]] = None,
+) -> Figure:
+    """
+    One figure with several typeset equations stacked under captions -- e.g. the
+    exact symbolic H(s) derived by MNA, the same H(s) at the nominal component
+    values, and the empirical H(s) fitted from the AC sweep.
+
+    `panels` is a list of (caption, latex) pairs; every equation string comes
+    from the code that produced it (SymbolicTransferFunction.latex() /
+    .latex_numeric(), transfer_function_to_latex()), never hand-written. An
+    equation wider than the figure is shrunk to fit; if mathtext rejects one,
+    its raw LaTeX is shown instead so no panel is ever blank.
+    """
+    n = max(1, len(panels))
+    fig = plt.figure(figsize=(16, 2.2 * n + 1.1))
+    try:
+        fig.canvas.manager.set_window_title(title)
+    except Exception:
+        pass
+    top, bottom = 0.90, 0.06 if subtitle else 0.03
+    fig.text(0.5, 0.975, title, ha="center", va="top", fontsize=14, fontweight="bold")
+    band = (top - bottom) / n
+    texts = []
+    for i, (caption, latex) in enumerate(panels):
+        y_hi = top - i * band
+        fig.text(0.02, y_hi - 0.01, caption, ha="left", va="top", fontsize=10.5, fontweight="bold", color="#16697A")
+        texts.append(fig.text(0.5, y_hi - band * 0.58, f"${latex}$", ha="center", va="center", fontsize=fontsize))
+        if i:
+            fig.add_artist(plt.Line2D([0.02, 0.98], [y_hi, y_hi], color="#CCCCCC", lw=0.8))
+    try:
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        for t, (_, latex) in zip(texts, panels):
+            for _ in range(4):
+                width = t.get_window_extent(renderer).width
+                if width <= 0.95 * fig.bbox.width:
+                    break
+                t.set_fontsize(t.get_fontsize() * 0.95 * fig.bbox.width / width)
+    except Exception:
+        for t, (_, latex) in zip(texts, panels):
+            t.set_text(latex)
+            t.set_fontsize(9)
+    if subtitle:
+        fig.text(0.5, 0.012, subtitle, ha="center", va="bottom", fontsize=9, color="#555555")
     if save_path:
         fig.savefig(save_path, dpi=150, bbox_inches="tight")
     return fig

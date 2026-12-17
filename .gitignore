@@ -10,3 +10,6 @@ __pycache__/
 *_parameterized.net
 analytical_vs_empirical.png
 analytical_transfer_function.png
+
+# figures written by the example scripts
+results/

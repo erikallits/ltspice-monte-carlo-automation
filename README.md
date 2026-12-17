@@ -244,8 +244,11 @@ print(cmp.summary())                            # every pole/zero paired, rel. e
 ```
 
 `examples/run_my_circuit.py` does this automatically (`RUN_ANALYTICAL = True`): it prints the netlist it
-recovered, the symbolic and numeric H(s), the comparison, and saves `analytical_vs_empirical.png` and
-`analytical_transfer_function.png`.
+recovered, the symbolic and numeric H(s) and the comparison. Every figure is saved as a PNG in `results/`
+(`OUTPUT_DIR`): `transfer_functions_analytical_vs_empirical.png` (the symbolic MNA equation, the same equation
+at the nominal values, and the fitted empirical equation, all typeset in LaTeX), `analytical_vs_empirical.png`
+(Bode + s-plane), `monte_carlo_stability_histogram.png`, `temperature_stability_profile.png`,
+`monte_carlo_dashboard.png`, `kharitonov_splane.png` and `order_selection.png`.
 
 How the netlist is recovered: nets come from union-find over wire endpoints, T-junctions, pins that land
 on a wire, and same-named flags. **Pin positions are read from the symbol's own `.asy` file** (searched in

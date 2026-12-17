@@ -299,5 +299,6 @@ def test_run_script_analytical_section(tmp_path, monkeypatch, capsys):
     mod.run_analytical_comparison(NOTCH, {k: _Dist(v) for k, v in EQUAL.items()}, f, h, fit)
     out = capsys.readouterr().out
     assert "VERDICT: AGREE" in out and "Exact symbolic transfer function" in out
-    assert (tmp_path / "analytical_vs_empirical.png").exists()
-    assert (tmp_path / "analytical_transfer_function.png").exists()
+    for name in ("analytical_vs_empirical.png", "analytical_transfer_function.png",
+                 "transfer_functions_analytical_vs_empirical.png"):
+        assert (tmp_path / "results" / name).exists(), name

@@ -186,6 +186,24 @@ class TestTransferFunctionLatex(unittest.TestCase):
         self.assertIn("\\times 10^{7}", latex)
         self.assertNotIn("e+07", latex)  # must not leak Python's float repr
 
+    def test_fit_roundoff_term_is_not_displayed_but_real_terms_are(self):
+        from ltspice_mc.stability import transfer_function_to_latex
+        num, den = [-1.0, -7.097e-07, -1e8], [1.0, 3e4, 1e8]
+        shown = transfer_function_to_latex(num, den)
+        self.assertNotIn("10^{-7}", shown)                      # fit round-off hidden ...
+        self.assertIn("3 \\times 10^{4} s", shown)               # ... the real s-term is not
+        self.assertIn("10^{-7}", transfer_function_to_latex(num, den, drop_negligible=False))
+
+    def test_small_but_significant_middle_term_is_kept(self):
+        from ltspice_mc.stability import transfer_function_to_latex
+        # lightly damped: the s-term is 1e-3 of the other terms at the root frequency -- real, must stay
+        self.assertIn("10 s", transfer_function_to_latex([1.0], [1.0, 10.0, 1e8]))
+
+    def test_pruning_never_changes_the_order(self):
+        from ltspice_mc.stability import transfer_function_to_latex
+        shown = transfer_function_to_latex([1.0, 1e-30, 1.0], [1.0, 1e-30, 1.0])
+        self.assertEqual(shown.count("s^{2}"), 2)
+
     def test_mantissa_never_rounds_up_to_ten(self):
         # Regression: a coefficient a hair below 1e8 (typical of a fit) must
         # render as "1 x 10^{8}", not "10 x 10^{7}".

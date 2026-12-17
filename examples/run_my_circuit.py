@@ -43,6 +43,7 @@ from ltspice_mc import (
 from ltspice_mc.visualization import (
     plot_analytical_vs_empirical, plot_order_selection, plot_splane_stability,
     plot_stability_margin_histogram, plot_summary_dashboard, plot_symbolic_transfer_function,
+    plot_transfer_function_equations,
     plot_temperature_stability_profile, plot_transfer_function_latex,
 )
 
@@ -74,6 +75,9 @@ AUTO_FIX_AC_SWEEP = False
 AC_SWEEP_POINTS_PER_DECADE = 100
 AC_SWEEP_FSTART = 1.0
 AC_SWEEP_FSTOP = 1e6
+
+# Every figure is saved as a PNG in this folder (created if missing, relative to where you run the script).
+OUTPUT_DIR = Path("results")
 
 # Analytical vs empirical transfer function ---------------------------------
 # Derives H(s) from the SCHEMATIC ALONE by symbolic modified nodal analysis
@@ -139,6 +143,7 @@ def _node_of(signal):
 def run_analytical_comparison(schematic_path, distributions, freq, h, order_result):
     """Derive H(s) from the schematic by symbolic MNA and compare with the empirical fit.
     Never aborts the run: any problem is reported and the stability analysis carries on."""
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     print("=== Analytical transfer function from the schematic (symbolic MNA) ===")
     if Path(schematic_path).suffix.lower() != ".asc":
         print("[Note] Analytical derivation needs an .asc schematic; skipped.\n")
@@ -158,12 +163,24 @@ def run_analytical_comparison(schematic_path, distributions, freq, h, order_resu
             tf, freq, h, values=values, opamp=ANALYTICAL_OPAMP, fit=order_result,
         )
         print(comparison.summary())
-        plot_analytical_vs_empirical(comparison, save_path="analytical_vs_empirical.png")
+        plot_analytical_vs_empirical(comparison, save_path=OUTPUT_DIR / "analytical_vs_empirical.png")
+        best = order_result.best
+        plot_transfer_function_equations(
+            [
+                ("ANALYTICAL  -  exact, symbolic (modified nodal analysis of the schematic)", tf.latex(ANALYTICAL_OPAMP)),
+                ("ANALYTICAL  -  same H(s) at the nominal component values", tf.latex_numeric(values, ANALYTICAL_OPAMP)),
+                ("EMPIRICAL  -  fitted from the AC sweep "
+                 f"(order num={best.num_order}, den={best.den_order}; fit round-off terms below 1e-8 relative are not shown)",
+                 transfer_function_to_latex(best.num_coeffs, best.den_coeffs)),
+            ],
+            subtitle=f"{comparison.opamp_label}  |  verdict: {comparison.verdict}",
+            save_path=OUTPUT_DIR / "transfer_functions_analytical_vs_empirical.png",
+        )
         plot_symbolic_transfer_function(
             tf.latex(ANALYTICAL_OPAMP), subtitle="derived from the schematic by symbolic MNA",
-            save_path="analytical_transfer_function.png",
+            save_path=OUTPUT_DIR / "analytical_transfer_function.png",
         )
-        print("Saved analytical_vs_empirical.png and analytical_transfer_function.png\n")
+        print(f"Saved the analytical/empirical figures in {OUTPUT_DIR}/ (see transfer_functions_analytical_vs_empirical.png)\n")
     except ImportError as exc:
         print(f"[Note] {exc}\n")
     except Exception as exc:  # noqa: BLE001 - deliberately broad: this section is advisory
@@ -171,6 +188,7 @@ def run_analytical_comparison(schematic_path, distributions, freq, h, order_resu
 
 
 def main():
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     if not CIRCUIT_PATH.exists():
         print(f"[Error] '{CIRCUIT_PATH}' not found.")
         return
@@ -224,7 +242,7 @@ def main():
     print(order_result.summary())
     print()
 
-    plot_order_selection(order_result, save_path="order_selection.png")
+    plot_order_selection(order_result, save_path=OUTPUT_DIR / "order_selection.png")
     print("Saved order_selection.png -- inspect this before trusting the automatic order choice.\n")
 
     # The fitted H(s) itself, typeset as a real fraction in its own window.
@@ -236,7 +254,7 @@ def main():
         title="Fitted transfer function H(s)",
         subtitle=(f"order: num={best.num_order}, den={best.den_order}  |  "
                   f"RSS={best.rss:.3g}  |  cond={best.condition_number:.3g}"),
-        save_path="transfer_function.png",
+        save_path=OUTPUT_DIR / "transfer_function.png",
     )
     print("Transfer function (from the fitted coefficients):")
     print(f"  {transfer_function_to_latex(best.num_coeffs, best.den_coeffs)}")
@@ -271,13 +289,13 @@ def main():
             print(mc_results.stability_analysis().summary())
             print()
             mc_stack = mc_results.stacked_den_coeffs()
-            plot_stability_margin_histogram(mc_stack, save_path="monte_carlo_stability_histogram.png")
+            plot_stability_margin_histogram(mc_stack, save_path=OUTPUT_DIR / "monte_carlo_stability_histogram.png")
             print("Saved monte_carlo_stability_histogram.png")
 
             if TEMP_RANGE_C is not None:
                 temp_vals = np.array(mc_results.parameters["TEMP_C"])[mc_results.success]
                 plot_temperature_stability_profile(
-                    temp_vals, mc_stack, save_path="temperature_stability_profile.png",
+                    temp_vals, mc_stack, save_path=OUTPUT_DIR / "temperature_stability_profile.png",
                 )
                 print("Saved temperature_stability_profile.png")
         except ValueError as exc:
@@ -285,7 +303,7 @@ def main():
         print()
 
         if mc_results.metrics:
-            plot_summary_dashboard(mc_results, save_path="monte_carlo_dashboard.png")
+            plot_summary_dashboard(mc_results, save_path=OUTPUT_DIR / "monte_carlo_dashboard.png")
             print("Saved monte_carlo_dashboard.png")
 
     # -------------------------------------------------------------------
@@ -318,10 +336,11 @@ def main():
             plot_splane_stability(
                 corner_stability.kharitonov,
                 all_run_roots=[np.roots(row) for row in stack],
-                save_path="kharitonov_splane.png",
+                save_path=OUTPUT_DIR / "kharitonov_splane.png",
             )
             print("Saved kharitonov_splane.png")
 
+    print(f"\nAll PNG figures are in: {OUTPUT_DIR.resolve()}")
     plt.show()
 
 

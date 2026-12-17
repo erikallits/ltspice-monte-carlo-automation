@@ -105,6 +105,7 @@ from .visualization import (
     plot_transfer_function_latex,
     plot_analytical_vs_empirical,
     plot_symbolic_transfer_function,
+    plot_transfer_function_equations,
 )
 
 __all__ = [
@@ -144,7 +145,7 @@ __all__ = [
     "plot_contour", "plot_surface_3d", "plot_optimization_convergence",
     "plot_splane_stability", "plot_order_selection",
     "plot_stability_margin_histogram", "plot_temperature_stability_profile",
-    "plot_transfer_function_latex", "plot_analytical_vs_empirical", "plot_symbolic_transfer_function",
+    "plot_transfer_function_latex", "plot_analytical_vs_empirical", "plot_symbolic_transfer_function", "plot_transfer_function_equations",
 ]
 
 __version__ = "0.8.0"
