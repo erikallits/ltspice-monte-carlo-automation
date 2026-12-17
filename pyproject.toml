@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ltspice-mc"
-version = "0.8.0"
+version = "0.9.0"
 description = "Circuit-agnostic Monte Carlo, stability analysis and schematic-derived transfer functions for LTspice (built on spicelib)"
 readme = "README.md"
 requires-python = ">=3.9"

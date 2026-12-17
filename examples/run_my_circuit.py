@@ -38,12 +38,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from ltspice_mc import (
-    MonteCarloEngine, OpAmpModel, Uniform, auto_fit_transfer_function,
+    MonteCarloEngine, OpAmpModel, Uniform, analytical_monte_carlo, auto_fit_transfer_function,
+    compare_margin_distributions,
     compare_analytical_vs_empirical, derive_transfer_function, interactive_parameterize,
     make_fitted_extractor, parse_schematic, set_ac_analysis, transfer_function_to_latex,
 )
 from ltspice_mc.visualization import (
-    plot_analytical_vs_empirical, plot_order_selection, plot_splane_stability,
+    plot_analytical_monte_carlo, plot_analytical_vs_empirical, plot_order_selection, plot_splane_stability,
     plot_stability_margin_histogram, plot_summary_dashboard, plot_symbolic_transfer_function,
     plot_transfer_function_equations,
     plot_temperature_stability_profile, plot_transfer_function_latex,
@@ -102,7 +103,15 @@ LTSPICE_SYMBOL_DIRS = []             # extra folders holding the .asy symbol fil
                                       # the standard LTspice lib/sym folders are searched automatically.
 
 RUN_MONTE_CARLO = True
-N_MC_SAMPLES = 500
+N_MC_SAMPLES = 500                   # LTspice Monte Carlo: ~0.4 s per sample (LTspice start-up cost), so keep it modest
+
+# FAST analytical Monte Carlo: evaluates the schematic's exact symbolic H(s) for every random draw
+# of the component values, fully vectorised in NumPy -- no LTspice involved, so 100,000+ samples
+# take seconds. It models the schematic's linear circuit with an ideal (or single-pole) op-amp,
+# NOT the real op-amp macromodel, so use it for the statistics of the passive-network tolerances
+# and cross-check it against the LTspice Monte Carlo above (the script prints that comparison).
+RUN_FAST_ANALYTICAL_MC = True
+N_FAST_MC_SAMPLES = 200_000
 
 RUN_CORNER_SWEEP = True
 CORNER_POINTS_PER_PARAM = 3          # e.g. 3 -> (min, nominal, max) per component/temperature
@@ -222,6 +231,36 @@ def run_analytical_comparison(schematic_path, distributions, freq, h, order_resu
         print(f"[Note] {exc}\n")
     except Exception as exc:  # noqa: BLE001 - deliberately broad: this section is advisory
         print(f"[Note] Analytical derivation/comparison could not be completed: {type(exc).__name__}: {exc}\n")
+
+
+def run_fast_analytical_mc(schematic_path, distributions, ltspice_stack=None):
+    """Vectorised Monte Carlo from the symbolic H(s); advisory -- never aborts the run."""
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    print(f"=== FAST analytical Monte Carlo: {N_FAST_MC_SAMPLES:,} samples (no LTspice) ===")
+    if Path(schematic_path).suffix.lower() != ".asc":
+        print("[Note] Needs an .asc schematic; skipped.\n")
+        return
+    try:
+        net = parse_schematic(schematic_path, extra_symbol_dirs=LTSPICE_SYMBOL_DIRS)
+        tf = derive_transfer_function(net, output=_node_of(OUT_SIGNAL), input_node=_node_of(IN_SIGNAL))
+        res = analytical_monte_carlo(tf, distributions, n_samples=N_FAST_MC_SAMPLES, opamp=ANALYTICAL_OPAMP, seed=42)
+        print(res.summary())
+        sa = res.stability_analysis()
+        print(sa.kharitonov.summary())
+        ltspice_margins = None
+        if ltspice_stack is not None:
+            from ltspice_mc import stability_margin
+            ltspice_margins = stability_margin(ltspice_stack)
+            print()
+            print(compare_margin_distributions(res.margin, ltspice_margins))
+            print("(They use different random streams, and LTspice runs the real op-amp macromodel -- compare the "
+                  "location and spread, not individual samples.)")
+        plot_analytical_monte_carlo(res, ltspice_margins, save_path=OUTPUT_DIR / "analytical_monte_carlo.png")
+        print("Saved analytical_monte_carlo.png\n")
+    except ImportError as exc:
+        print(f"[Note] {exc}\n")
+    except Exception as exc:  # noqa: BLE001 - advisory section
+        print(f"[Note] Fast analytical Monte Carlo could not be completed: {type(exc).__name__}: {exc}\n")
 
 
 def main():
@@ -348,6 +387,16 @@ def main():
         if mc_results.metrics:
             plot_summary_dashboard(mc_results, save_path=OUTPUT_DIR / "monte_carlo_dashboard.png")
             print("Saved monte_carlo_dashboard.png")
+
+    # Fast analytical Monte Carlo (seconds, any sample count) + cross-check against the LTspice run
+    if RUN_FAST_ANALYTICAL_MC:
+        ltspice_stack = None
+        if mc_results is not None:
+            try:
+                ltspice_stack = mc_results.stacked_den_coeffs()
+            except ValueError:
+                ltspice_stack = None
+        run_fast_analytical_mc(result.output_path, result.distributions, ltspice_stack)
 
     # -------------------------------------------------------------------
     # PART 2: exhaustive corner sweep + Kharitonov robust stability

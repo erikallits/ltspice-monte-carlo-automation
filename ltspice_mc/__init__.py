@@ -53,6 +53,11 @@ from .relationships import (
     resolve_with_relationships,
     snap_to_series,
 )
+from .analytical_monte_carlo import (
+    AnalyticalMonteCarloResult,
+    analytical_monte_carlo,
+    compare_margin_distributions,
+)
 from .schematic_analysis import (
     Element,
     MissingValuesError,
@@ -106,6 +111,7 @@ from .visualization import (
     plot_analytical_vs_empirical,
     plot_symbolic_transfer_function,
     plot_transfer_function_equations,
+    plot_analytical_monte_carlo,
 )
 
 __all__ = [
@@ -140,12 +146,15 @@ __all__ = [
     "compare_analytical_vs_empirical", "SchematicNetlist", "Element", "SymbolicTransferFunction",
     "TransferFunctionComparison", "RootMatch", "OpAmpModel",
     "SchematicParseError", "UnsupportedSchematicError", "MissingValuesError",
+    # fast vectorised Monte Carlo from the symbolic H(s) (no LTspice per sample)
+    "analytical_monte_carlo", "AnalyticalMonteCarloResult", "compare_margin_distributions",
     # visualization
     "plot_histogram", "plot_pdf_cdf", "plot_summary_dashboard",
     "plot_contour", "plot_surface_3d", "plot_optimization_convergence",
     "plot_splane_stability", "plot_order_selection",
     "plot_stability_margin_histogram", "plot_temperature_stability_profile",
     "plot_transfer_function_latex", "plot_analytical_vs_empirical", "plot_symbolic_transfer_function", "plot_transfer_function_equations",
+    "plot_analytical_monte_carlo",
 ]
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"

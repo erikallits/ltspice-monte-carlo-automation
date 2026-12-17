@@ -644,3 +644,13 @@ class TestEngineTransferFunctionIntegration(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+def test_summary_marks_rejected_ill_conditioned_candidates():
+    import numpy as np
+    from ltspice_mc.stability import AutoFitResult, OrderCandidate
+    z = np.array([1.0])
+    good = OrderCandidate(2, 4, z, z, 1e-10, -2.3e4, -2.29e4, 1.5e7)
+    bad = OrderCandidate(3, 4, z, z, 1e-19, -4.0e4, -3.98e4, 5e12)
+    text = AutoFitResult(best=good, candidates=[good, bad], criterion="bic").summary()
+    assert "[rejected: ill-conditioned]" in text and "<- SELECTED" in text

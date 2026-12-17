@@ -271,10 +271,31 @@ Scope and honesty notes:
   validates the netlist recovery.
 - `.asc` only; `sympy` is required (imported lazily, so the rest of the package does not need it).
 
+### Fast analytical Monte Carlo (no LTspice per sample)
+
+`analytical_monte_carlo(tf, distributions, n_samples=...)` evaluates the schematic's exact symbolic H(s) for
+every random draw of the component values, fully vectorised (coefficient functions compiled with `lambdify`,
+roots by batched companion-matrix eigenvalues). On the notch filter it does about 10^6 samples per second
+(200 000 samples in 0.2 s, versus ~0.44 s *per sample* through LTspice). It models the schematic's linear
+circuit with an ideal or single-pole op-amp, not the real macromodel, so use it for the statistics of the
+passive-network tolerances and cross-check it against the LTspice Monte Carlo (`compare_margin_distributions`).
+
+```python
+from ltspice_mc import derive_transfer_function, analytical_monte_carlo, plot_analytical_monte_carlo
+tf  = derive_transfer_function("circuit.asc", "vout")
+res = analytical_monte_carlo(tf, distributions, n_samples=1_000_000)
+print(res.summary())
+plot_analytical_monte_carlo(res, save_path="results/analytical_monte_carlo.png")
+```
+
+`run_my_circuit.py` runs it automatically (`RUN_FAST_ANALYTICAL_MC`, `N_FAST_MC_SAMPLES`). The complete theory
+and a function-by-function description of the code are in `docs/ltspice_mc_documentation.docx`.
+
 ## Module map
 
 | File | Responsibility |
 |---|---|
+| `analytical_monte_carlo.py` | Vectorised Monte Carlo from the symbolic H(s): 10^5-10^7 samples in seconds, no LTspice |
 | `param_utils.py` | Regex-based `.param` discovery/parsing — no spicelib needed, works on plain text |
 | `netlist_parameterizer.py` | Auto-detects R/C/L components, prompts interactively, rewrites the netlist/schematic to be `.param`-driven |
 | `distributions.py` | `Gaussian`, `Uniform`, `Tolerance`, `Custom` samplers + rejection sampling for bounds |

@@ -563,9 +563,17 @@ class AutoFitResult:
                 "  NOTE: the selected order sits at the largest den_order tried -- consider raising "
                 "max_order to confirm this isn't an artificial ceiling."
             )
-        lines.append("  Candidates tried (best first):")
+        lines.append("  Candidates tried (ranked by the criterion; 'rejected' = condition number above the gate, "
+                     "so its raw score is not trustworthy):")
+        limit = 1e10  # the default gate of auto_fit_transfer_function
         for c in ranked[:8]:
-            lines.append(f"    num={c.num_order} den={c.den_order}: RSS={c.rss:.4g} AIC={c.aic:.4g} BIC={c.bic:.4g}")
+            tag = "  <- SELECTED" if c is self.best else ""
+            if c.condition_number > limit:
+                tag = "  [rejected: ill-conditioned]"
+            lines.append(
+                f"    num={c.num_order} den={c.den_order}: RSS={c.rss:.4g} AIC={c.aic:.4g} BIC={c.bic:.4g} "
+                f"cond={c.condition_number:.2g}{tag}"
+            )
         return "\n".join(lines)
 
 

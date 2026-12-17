@@ -602,3 +602,67 @@ def plot_transfer_function_equations(
     if save_path:
         fig.savefig(save_path, dpi=150, bbox_inches="tight")
     return fig
+
+
+def plot_analytical_monte_carlo(
+    result,
+    ltspice_margins: Optional[np.ndarray] = None,
+    title: str = "Analytical Monte Carlo (vectorised, from the symbolic H(s))",
+    max_scatter: int = 4000,
+    save_path: Optional[Union[str, Path]] = None,
+) -> Figure:
+    """
+    Two panels for an AnalyticalMonteCarloResult: (left) histogram of the stability margin
+    max(Re(pole)) over ALL samples, optionally overlaid with the LTspice Monte Carlo margins
+    (density-normalised, since the sample counts differ by orders of magnitude); (right) the
+    s-plane scatter of every pole (x) and zero (o) of a random subset of samples, which shows
+    how the tolerances smear the nominal roots.
+    """
+    margins = np.asarray(result.margin, dtype=float)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.8))
+    lt = None if ltspice_margins is None or not len(ltspice_margins) else np.asarray(ltspice_margins, dtype=float)
+    pooled = margins if lt is None else np.concatenate([margins, lt])
+    lo, hi = float(np.percentile(pooled, 0.05)), float(np.percentile(pooled, 99.95))
+    pad = 0.15 * max(hi - lo, 1e-12)
+    view = (lo - pad, hi + pad)
+    ax1.hist(margins, bins=np.linspace(view[0], view[1], 90), density=True, color="#4C72B0", alpha=0.85,
+             linewidth=0, label=f"analytical, N={len(margins):,}")
+    if lt is not None:
+        ax1.hist(lt, bins=np.linspace(view[0], view[1], 30), density=True, histtype="step",
+                 color="#DD8452", linewidth=2.0, label=f"LTspice, N={len(lt):,}")
+    if view[0] <= 0.0 <= view[1]:
+        ax1.axvline(0.0, color="#C44E52", linestyle="--", linewidth=1.5, label="stability boundary")
+    else:
+        side = "right" if hi < 0 else "left"
+        ax1.plot([], [], color="#C44E52", linestyle="--",
+                 label=f"stability boundary (0) is off-scale to the {side}")
+    ax1.set_xlim(*view)
+    ax1.set_xlabel("max(Re(pole))  [rad/s]  --  negative = stable")
+    ax1.set_ylabel("probability density")
+    ax1.set_title(f"{100 * result.stable_fraction:.2f}% Hurwitz stable")
+    ax1.legend(fontsize=8, loc="upper left")
+
+    rng = np.random.default_rng(0)
+    idx = rng.choice(result.n_samples, size=min(max_scatter, result.n_samples), replace=False)
+    pl, zr = result.poles[idx].ravel(), result.zeros[idx].ravel()
+    ax2.scatter(pl.real, pl.imag, s=4, alpha=0.25, color="#C44E52", label="poles")
+    if zr.size:
+        ax2.scatter(zr.real, zr.imag, s=4, alpha=0.25, color="#4C72B0", label="zeros")
+    ax2.scatter(result.nominal_poles.real, result.nominal_poles.imag, marker="x", s=60, color="black", label="nominal")
+    if result.nominal_zeros.size:
+        ax2.scatter(result.nominal_zeros.real, result.nominal_zeros.imag, marker="o", s=60,
+                    facecolors="none", edgecolors="black")
+    ax2.axvline(0.0, color="grey", linewidth=0.8)
+    ax2.axhline(0.0, color="grey", linewidth=0.8)
+    ax2.set_xscale("symlog", linthresh=100.0)
+    ax2.set_yscale("symlog", linthresh=100.0)
+    ax2.set_xlabel("Re(s)  [rad/s]")
+    ax2.set_ylabel("Im(s)  [rad/s]")
+    ax2.set_title("pole/zero cloud (random subset)")
+    ax2.legend(fontsize=8)
+    fig.suptitle(f"{title}\n{result.n_samples:,} samples in {result.elapsed_s:.2f} s "
+                 f"({result.samples_per_second:,.0f} samples/s); {result.opamp_label}", fontsize=10)
+    fig.tight_layout()
+    if save_path:
+        fig.savefig(save_path, dpi=150)
+    return fig
