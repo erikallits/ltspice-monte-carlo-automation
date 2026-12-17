@@ -29,7 +29,9 @@ Requires a local LTspice + spicelib install to actually run:
     pip install spicelib numpy matplotlib scipy
     python run_my_circuit.py
 """
+import os
 from pathlib import Path
+import sys
 import time
 
 import matplotlib.pyplot as plt
@@ -51,7 +53,11 @@ from ltspice_mc.visualization import (
 # CONFIG -- edit this block for your circuit; nothing below should need it.
 # =============================================================================
 
-CIRCUIT_PATH = Path("circuit.asc")   # your schematic or netlist
+# Which circuit to analyse. Easiest: pass it on the command line, e.g.
+#     python examples/run_my_circuit.py "C:\Users\erika\Downloads\circuit.asc"
+# Without an argument, the file named below is used -- relative to the folder you RUN the
+# script from (in this repo that is the small RC example circuit.asc, NOT your own circuit).
+CIRCUIT_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("circuit.asc")
 
 OUT_SIGNAL = "V(vout)"               # transfer-function output node
 IN_SIGNAL = "V(vin)"                 # input node; set to None to treat OUT_SIGNAL itself as H(s)
@@ -63,18 +69,19 @@ MAX_ORDER = 6                        # ceiling for automatic order selection -- 
                                       # choice as sitting at this ceiling
 ORDER_CRITERION = "bic"              # "bic" (parsimonious, recommended) or "aic"
 
-# Transfer-function fitting needs a DENSE, LOG-spaced .ac sweep -- a sparse
-# or linearly-spaced one (e.g. ".ac lin 20 0.1 10k") starves the fit of
-# resolution, especially for anything frequency-selective like a notch, and
-# is a common cause of a nonsensical automatic order choice. Set this True
-# to have the tool rewrite your netlist's .ac directive before running
-# anything (only works on plain netlists, not .asc -- generate a netlist
-# from LTspice first if needed). Leave False to keep your own .ac as-is and
-# just read the warning check_frequency_sweep() prints if it's a problem.
-AUTO_FIX_AC_SWEEP = False
+# SPEED. The sweep is the biggest lever: a '.ac lin 100000 ...' line makes LTspice compute, Python read and the
+# fitter process 100,000 points for EVERY sample. A log-spaced sweep of ~100 points per decade resolves poles and
+# zeros better with ~250x fewer points. With AUTO_FIX_AC_SWEEP = True the '.ac' line is rewritten in the
+# generated *_parameterized.asc copy only -- your own schematic is never modified. Pick the range to bracket
+# your circuit with margin (at least a decade below/above the frequencies you care about). Set False to keep
+# your own .ac line (a warning is printed if it is sparse or linear).
+AUTO_FIX_AC_SWEEP = True
 AC_SWEEP_POINTS_PER_DECADE = 100
 AC_SWEEP_FSTART = 1.0
-AC_SWEEP_FSTOP = 1e6
+AC_SWEEP_FSTOP = 1e4
+
+# How many LTspice runs go in parallel (each is a separate LTspice process; ~1 per CPU core is the sweet spot).
+PARALLEL_SIMS = max(1, min(8, (os.cpu_count() or 2) - 1))
 
 # Every figure is saved as a PNG in this folder (created if missing, relative to where you run the script).
 OUTPUT_DIR = Path("results")
@@ -99,6 +106,10 @@ N_MC_SAMPLES = 500
 
 RUN_CORNER_SWEEP = True
 CORNER_POINTS_PER_PARAM = 3          # e.g. 3 -> (min, nominal, max) per component/temperature
+MAX_CORNER_RUNS = 1000               # corners grow as points**parameters (7 parts + temperature, 3 points = 6561 runs).
+                                      # If that would exceed this, the sweep drops to 2 points (just min/max -- the
+                                      # extreme corners are what the robust-stability check needs) and, if still too
+                                      # many, is skipped with a message.
 
 # Optional additional scalar metrics, beyond stability -- e.g.:
 #   EXTRA_METRICS = {"bandwidth_hz": lambda raw: compute_bandwidth(raw, OUT_SIGNAL, IN_SIGNAL)}
@@ -131,6 +142,32 @@ def print_first_errors(errors, n_expected, label, limit=5):
     print(f"[Note] {len(failed)} of {n_expected} {label} failed. First {min(limit, len(failed))} reason(s):")
     for i, e in failed[:limit]:
         print(f"    #{i}: {e}")
+
+
+def preflight_schematic(path):
+    """Cheap sanity checks BEFORE LTspice is launched, so a missing analysis directive, a missing
+    ground, or a wrong node name is reported in plain words instead of as a hang or an empty run."""
+    if Path(path).suffix.lower() != ".asc":
+        return
+    try:
+        net = parse_schematic(path, extra_symbol_dirs=LTSPICE_SYMBOL_DIRS)
+    except Exception as exc:  # noqa: BLE001 - advisory only
+        print(f"[Preflight WARNING] could not read the schematic structure: {exc}")
+        return
+    print(f"[Preflight] {Path(path).resolve()}: {len(net.elements)} elements, nodes: {net.nodes + [net.ground]}")
+    if net.ac_directive is None:
+        print("[Preflight WARNING] no '.ac' directive found -- LTspice has no AC analysis to run, so there is no "
+              "H(s) to fit. In LTspice add one (Simulate > Edit Simulation Cmd > AC Analysis), e.g. "
+              "'.ac dec 100 1 1Meg'.")
+    if net.dangling_pins:
+        print(f"[Preflight WARNING] {net.dangling_pins} component pin(s) are not connected to any wire.")
+    for sig in (OUT_SIGNAL, IN_SIGNAL):
+        if sig:
+            try:
+                net.resolve_node(sig)
+            except ValueError as exc:
+                print(f"[Preflight WARNING] {sig}: {exc}")
+    print()
 
 
 def _node_of(signal):
@@ -189,6 +226,8 @@ def run_analytical_comparison(schematic_path, distributions, freq, h, order_resu
 
 def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    print(f"Analysing: {CIRCUIT_PATH.resolve()}\n")
+    preflight_schematic(CIRCUIT_PATH)
     if not CIRCUIT_PATH.exists():
         print(f"[Error] '{CIRCUIT_PATH}' not found.")
         return
@@ -214,7 +253,7 @@ def main():
     # One engine for the whole script. enable_temperature_control() must be
     # called before ANY run()/run_corner_sweep() -- it queues the ".temp
     # {TEMP_C}" instruction that makes TEMP_C actually affect the simulation.
-    engine = MonteCarloEngine(circuit_for_engine)
+    engine = MonteCarloEngine(circuit_for_engine, parallel_sims=PARALLEL_SIMS)
     if TEMP_RANGE_C is not None:
         engine.enable_temperature_control()
 
@@ -235,7 +274,11 @@ def main():
     print(f"Determining transfer function order (max_order={MAX_ORDER}, criterion={ORDER_CRITERION})...")
     # One nominal simulation; its (freq, H) data feed BOTH the automatic order
     # selection and the analytical-vs-empirical comparison further down.
+    t_nominal = time.time()
     nominal_freq, nominal_h = engine.simulate_nominal_ac(OUT_SIGNAL, IN_SIGNAL)
+    t_nominal = time.time() - t_nominal
+    print(f"Nominal run: {t_nominal:.1f} s, {len(nominal_freq)} frequency points; using {PARALLEL_SIMS} parallel LTspice runs below "
+          f"(rough estimate: Monte Carlo ~{N_MC_SAMPLES * t_nominal / PARALLEL_SIMS / 60:.1f} min)")
     order_result = auto_fit_transfer_function(
         nominal_freq, nominal_h, max_order=MAX_ORDER, criterion=ORDER_CRITERION,
     )
@@ -310,35 +353,46 @@ def main():
     # PART 2: exhaustive corner sweep + Kharitonov robust stability
     # -------------------------------------------------------------------
     if RUN_CORNER_SWEEP:
-        corner_values = build_corner_values(result.distributions, CORNER_POINTS_PER_PARAM)
-        if TEMP_RANGE_C is not None:
-            corner_values["TEMP_C"] = sorted({TEMP_RANGE_C[0], sum(TEMP_RANGE_C) / 2, TEMP_RANGE_C[1]})
+        n_params = len(result.distributions) + (1 if TEMP_RANGE_C is not None else 0)
+        corner_points = CORNER_POINTS_PER_PARAM
+        if corner_points ** n_params > MAX_CORNER_RUNS and corner_points > 2:
+            print(f"[Note] {corner_points}^{n_params} = {corner_points ** n_params} corner runs is more than "
+                  f"MAX_CORNER_RUNS={MAX_CORNER_RUNS}; using 2 points per parameter (min/max) = {2 ** n_params} runs.")
+            corner_points = 2
+        if corner_points ** n_params > MAX_CORNER_RUNS:
+            print(f"[Note] Skipping the corner sweep: {corner_points}^{n_params} = {corner_points ** n_params} runs exceeds "
+                  f"MAX_CORNER_RUNS={MAX_CORNER_RUNS}. Raise it, or select fewer components.")
+            corner_points = None
+        corner_values = build_corner_values(result.distributions, corner_points) if corner_points else None
+        if corner_values is not None and TEMP_RANGE_C is not None:
+            corner_values["TEMP_C"] = (sorted({TEMP_RANGE_C[0], TEMP_RANGE_C[1]}) if corner_points == 2
+                                       else sorted({TEMP_RANGE_C[0], sum(TEMP_RANGE_C) / 2, TEMP_RANGE_C[1]}))
+        if corner_values is not None:
+            n_combos = 1
+            for v in corner_values.values():
+                n_combos *= len(v)
+            print(f"=== Corner sweep: {' x '.join(str(len(v)) for v in corner_values.values())} = {n_combos} combinations ===")
 
-        n_combos = 1
-        for v in corner_values.values():
-            n_combos *= len(v)
-        print(f"=== Corner sweep: {' x '.join(str(len(v)) for v in corner_values.values())} = {n_combos} combinations ===")
-
-        corner_results = engine.run_corner_sweep(corner_values=corner_values, extract_den_fn=extract_den)
-        print(corner_results.summary())
-        print_first_errors([r.error for r in corner_results.runs], n_combos, "corner runs")
-        print()
-
-        if corner_results.n_success == 0:
-            print("[Error] No corner simulation succeeded -- check that OUT_SIGNAL/IN_SIGNAL "
-                  "actually exist as node names in your circuit.")
-        else:
-            corner_stability = corner_results.stability_analysis()
-            print(corner_stability.summary())
+            corner_results = engine.run_corner_sweep(corner_values=corner_values, extract_den_fn=extract_den)
+            print(corner_results.summary())
+            print_first_errors([r.error for r in corner_results.runs], n_combos, "corner runs")
             print()
 
-            stack = corner_results.stacked_den_coeffs()
-            plot_splane_stability(
-                corner_stability.kharitonov,
-                all_run_roots=[np.roots(row) for row in stack],
-                save_path=OUTPUT_DIR / "kharitonov_splane.png",
-            )
-            print("Saved kharitonov_splane.png")
+            if corner_results.n_success == 0:
+                print("[Error] No corner simulation succeeded -- check that OUT_SIGNAL/IN_SIGNAL "
+                      "actually exist as node names in your circuit.")
+            else:
+                corner_stability = corner_results.stability_analysis()
+                print(corner_stability.summary())
+                print()
+
+                stack = corner_results.stacked_den_coeffs()
+                plot_splane_stability(
+                    corner_stability.kharitonov,
+                    all_run_roots=[np.roots(row) for row in stack],
+                    save_path=OUTPUT_DIR / "kharitonov_splane.png",
+                )
+                print("Saved kharitonov_splane.png")
 
     print(f"\nAll PNG figures are in: {OUTPUT_DIR.resolve()}")
     plt.show()

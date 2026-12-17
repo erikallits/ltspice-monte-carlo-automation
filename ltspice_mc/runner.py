@@ -16,6 +16,7 @@ even on a machine that doesn't have spicelib or LTspice installed.
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Union
 
@@ -56,6 +57,8 @@ class LTspiceRunner:
                 "without spicelib -- only launching LTspice itself needs it.)"
             ) from exc
 
+        self.sim_timeout = float(sim_timeout)
+        self.output_folder = Path(output_folder)
         self.schematic_path = Path(schematic_path)
         if not self.schematic_path.exists():
             raise FileNotFoundError(f"Schematic/netlist not found: {self.schematic_path}")
@@ -117,10 +120,21 @@ class LTspiceRunner:
 
         self.runner.run(self.editor, callback=_wrapped_callback, callback_on_error=True)
 
-    def wait_all(self, timeout: Optional[float] = None) -> bool:
+    def wait_all(self, timeout: Optional[float] = None, abort_on_timeout: bool = False) -> bool:
         """Block until every queued run has finished. Returns True iff every
-        run completed successfully (mirrors spicelib's own return value)."""
-        return bool(self.runner.wait_completion(timeout=timeout))
+        run completed successfully (mirrors spicelib's own return value).
+        If `timeout` (seconds) passes first, returns False -- and with
+        abort_on_timeout=True the stuck LTspice processes are killed.
+        Ctrl+C also kills the LTspice processes this run started, so an
+        interrupted session does not leave orphaned simulations behind."""
+        try:
+            return bool(self.runner.wait_completion(timeout=timeout, abort_all_on_timeout=abort_on_timeout))
+        except KeyboardInterrupt:
+            try:
+                self.runner.kill_all_spice()
+            except Exception:
+                _logger.debug("kill_all_spice() failed after Ctrl+C", exc_info=True)
+            raise
 
     def run_case_blocking(self, param_values: Dict[str, float]) -> "tuple[Optional[str], Optional[str]]":
         """
@@ -129,14 +143,27 @@ class LTspiceRunner:
         for sequential callers like an optimizer, which need one result
         before deciding the next point -- don't mix with concurrent
         run_case() calls on the same instance.
+
+        Never waits forever: after `sim_timeout` seconds the simulation is
+        stopped and a TimeoutError explains what to check.
         """
         result: Dict[str, Optional[str]] = {"raw": None, "log": None}
 
         def _callback(raw_path, log_path):
             result["raw"], result["log"] = raw_path, log_path
 
+        started = time.time()
         self.run_case(param_values, callback=_callback)
-        self.wait_all()
+        finished = self.wait_all(timeout=self.sim_timeout, abort_on_timeout=True)
+        if not finished and result["raw"] is None and time.time() - started >= self.sim_timeout - 1:
+            raise TimeoutError(
+                f"LTspice did not finish within {self.sim_timeout:.0f} s and was stopped.\n"
+                "  Check: (1) Task Manager for leftover LTspice.exe processes from earlier attempts "
+                "(end them and retry);\n"
+                "         (2) the schematic has an analysis directive (e.g. '.ac dec 100 1 1Meg') and a ground;\n"
+                "         (3) run  python examples/check_ltspice.py <your schematic>  to see which stage hangs.\n"
+                f"  Run files are in: {self.output_folder.resolve()}"
+            )
         return result["raw"], result["log"]
 
     @property

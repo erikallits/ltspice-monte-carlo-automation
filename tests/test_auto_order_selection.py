@@ -406,9 +406,21 @@ class TestSetAcAnalysis(unittest.TestCase):
             path.unlink()
             out.unlink(missing_ok=True)
 
-    def test_asc_file_raises_clear_error(self):
+    def test_asc_schematic_is_supported_and_gets_an_ac_line(self):
+        # .asc used to be rejected; schematics are now edited in place (see also tests/test_schematic_analysis.py)
         from ltspice_mc.stability import set_ac_analysis
         path = self._write("Version 4\n")
+        asc_path = path.with_suffix(".asc")
+        path.rename(asc_path)
+        try:
+            out = set_ac_analysis(asc_path, points=50, fstart=10, fstop=1e5)
+            self.assertIn("!.ac dec 50 10 100000", out.read_text())
+        finally:
+            asc_path.unlink()
+
+    def test_asc_that_is_not_a_schematic_raises(self):
+        from ltspice_mc.stability import set_ac_analysis
+        path = self._write("* just a netlist\nV1 in 0 AC 1\n.end\n")
         asc_path = path.with_suffix(".asc")
         path.rename(asc_path)
         try:

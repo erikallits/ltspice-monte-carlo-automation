@@ -1092,8 +1092,15 @@ def _match_roots(kind: str, analytic: np.ndarray, empirical: np.ndarray, w_lo: f
             out.append(RootMatch(kind, a, None, None, abs(a) <= 10 * w_hi))
     for j in range(len(empirical)):
         if j not in matched_e:
-            out.append(RootMatch(kind, None, complex(empirical[j]), None, True))
+            e = complex(empirical[j])           # an extra fitted root far above the sweep is not an in-band discrepancy
+            out.append(RootMatch(kind, None, e, None, abs(e) <= 10 * w_hi))
     return out
+
+
+def _all_unmatched_empirical(a_poles, e_poles, w_lo, w_hi):
+    """Empirical poles with no analytical partner that lie above the swept band."""
+    return [m for m in _match_roots("pole", a_poles, e_poles, w_lo, w_hi)
+            if m.analytical is None and m.empirical is not None and not m.in_band]
 
 
 def compare_analytical_vs_empirical(
@@ -1137,6 +1144,14 @@ def compare_analytical_vs_empirical(
         notes.append(
             "analytical and empirical orders differ: roots far outside the swept band cannot be resolved by a fit, "
             "and a vendor op-amp model has internal dynamics the chosen analytical op-amp model does not."
+        )
+    extra_out_of_band = [m.empirical for m in _all_unmatched_empirical(a_poles, e_poles, w_lo, w_hi)]
+    if extra_out_of_band:
+        notes.append(
+            "the fit has extra root(s) beyond the swept band that the analytical model lacks "
+            f"({', '.join(f'{z.real:.4g}{z.imag:+.4g}j' for z in extra_out_of_band)} rad/s): typically the op-amp's own "
+            "dynamics. They are only weakly determined by data that stops well below them, so treat their exact "
+            "values with caution; they do not count against the in-band agreement."
         )
     if tf.netlist.opamps and _opamp_model(opamp) is None:
         notes.append("ideal op-amp assumed analytically; pass opamp=OpAmpModel(a0, gbw_hz) to include its finite bandwidth.")

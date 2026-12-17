@@ -253,6 +253,18 @@ class TestComparison:
         assert any(m.rel_error is None for m in c.pole_matches)           # the extra empirical pole has no partner
         assert c.analytical_vs_data_db > 0.1
 
+    def test_extra_fitted_pole_above_the_sweep_does_not_cause_disagreement(self):
+        """Real op-amp dynamics show up as an extra fitted pole far above a 10 kHz sweep.
+        Compared against the ideal-op-amp H(s) this must still read AGREE (it was a false DISAGREE
+        on real LM741 data), with the extra pole reported in a note."""
+        f = np.linspace(0.1, 1e4, 20000)
+        h = reference_ac_response(NOTCH, f, EQUAL, OpAmpModel())
+        c = compare_analytical_vs_empirical(NOTCH, f, h, EQUAL, "ideal")
+        assert len(c.empirical_den) - 1 == 3 and len(c.analytical_den) - 1 == 2
+        assert c.verdict == "AGREE"
+        assert any("beyond the swept band" in n for n in c.notes)
+        assert any(m.analytical is None and not m.in_band for m in c.pole_matches)
+
     def test_reuses_a_supplied_fit(self):
         f = np.logspace(0, 7, 701)
         h = reference_ac_response(NOTCH, f, EQUAL, "ideal")
@@ -302,3 +314,54 @@ def test_run_script_analytical_section(tmp_path, monkeypatch, capsys):
     for name in ("analytical_vs_empirical.png", "analytical_transfer_function.png",
                  "transfer_functions_analytical_vs_empirical.png"):
         assert (tmp_path / "results" / name).exists(), name
+
+
+# ---------------------------------------------------------------- speed settings
+class TestSweepRewriteOnSchematic:
+    def test_ac_line_in_asc_is_rewritten_not_duplicated(self, tmp_path):
+        from ltspice_mc import set_ac_analysis
+        src = tmp_path / "n.asc"
+        src.write_text(NOTCH.read_text())
+        out = set_ac_analysis(src, sweep_type="dec", points=100, fstart=1.0, fstop=1e4, output_path=tmp_path / "fast.asc")
+        text = out.read_text()
+        assert text.count(".ac ") == 1 and ".ac dec 100 1 10000" in text and "lin 100000" not in text
+        assert "lin 100000" in src.read_text()                       # the original is untouched
+        net = parse_schematic(out)                                    # still a valid schematic ...
+        assert net.ac_directive == ("dec", 100, 1.0, 10000.0)         # ... that the parser reads back
+        assert len(net.elements) == 11
+
+    def test_missing_ac_line_is_added(self, tmp_path):
+        from ltspice_mc import set_ac_analysis
+        src = tmp_path / "rc.asc"
+        src.write_text(RC_ASC.replace("TEXT 0 232 Left 2 !.ac dec 20 1 100k\n", ""))
+        out = set_ac_analysis(src, points=50, fstart=10, fstop=1e5)
+        assert parse_schematic(out).ac_directive == ("dec", 50, 10.0, 100000.0)
+
+    def test_non_schematic_asc_still_rejected(self, tmp_path):
+        from ltspice_mc import set_ac_analysis
+        p = tmp_path / "x.asc"
+        p.write_text("* just a netlist\nV1 in 0 AC 1\n.end\n")
+        with pytest.raises(ValueError):
+            set_ac_analysis(p)
+
+    def test_fewer_points_means_fewer_samples_to_fit(self):
+        """The reason for the rewrite: 400 log points fit the notch as well as 100,000 linear ones."""
+        f = np.logspace(0, 4, 401)
+        h = reference_ac_response(NOTCH, f, EQUAL, "ideal")
+        c = compare_analytical_vs_empirical(NOTCH, f, h, EQUAL, "ideal")
+        assert c.verdict == "AGREE" and len(f) == 401
+
+
+def test_corner_sweep_two_points_gives_min_and_max():
+    script = Path(__file__).parent.parent / "examples" / "run_my_circuit.py"
+    spec = importlib.util.spec_from_file_location("run_script_corners", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    class _D:
+        nominal, tolerance_pct = 1000.0, 5.0
+
+    two = mod.build_corner_values({"R1": _D()}, 2)["R1"]
+    assert two == pytest.approx([950.0, 1050.0])
+    assert 2 ** 8 <= mod.MAX_CORNER_RUNS < 3 ** 8                     # 7 parts + temperature: 256 runs allowed, 6561 not
+    assert 1 <= mod.PARALLEL_SIMS <= 8

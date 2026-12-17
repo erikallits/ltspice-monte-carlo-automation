@@ -441,6 +441,28 @@ def check_frequency_sweep(freq_hz: np.ndarray, min_points_per_decade: float = 20
     )
 
 
+def _set_ac_in_asc(path: Path, new_directive: str, output_path: Optional[Union[str, Path]]) -> Path:
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    if not any(l.startswith(("Version", "SHEET", "SYMBOL", "WIRE")) for l in lines):
+        raise ValueError(f"'{path.name}' does not look like an LTspice schematic (.asc); "
+                         "if it is a netlist, give it a .net/.cir extension.")
+    ac_re = re.compile(r"\.ac\s+(?:lin|dec|oct)\s+\S+\s+\S+\s+\S+", re.IGNORECASE)
+    out: List[str] = []
+    replaced = False
+    for line in lines:
+        if line.startswith("TEXT") and "!" in line and ac_re.search(line):
+            if replaced:
+                continue                      # drop a second, conflicting .ac annotation
+            line = ac_re.sub(new_directive, line, count=1)
+            replaced = True
+        out.append(line)
+    if not replaced:
+        out.append(f"TEXT 0 -240 Left 2 !{new_directive}")
+    out_path = Path(output_path) if output_path else path
+    out_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    return out_path
+
+
 def set_ac_analysis(
     path: Union[str, Path],
     sweep_type: str = "dec",
@@ -462,17 +484,13 @@ def set_ac_analysis(
     frequency you care about (a notch, a corner frequency, ...) -- at least
     a decade on either side if you can.
 
-    Only supports plain netlists (.net/.cir) for now -- generate a netlist
-    from LTspice (File > Generate Netlist) first if you're working from a
-    .asc schematic directly.
+    Works on plain netlists (.net/.cir) and on LTspice .asc schematics (the `.ac` text
+    annotation is rewritten in place). Pass `output_path` to leave the original untouched;
+    run_my_circuit.py applies it to its generated *_parameterized.asc copy, never to your file.
     """
     path = Path(path)
     if path.suffix.lower() == ".asc":
-        raise ValueError(
-            "set_ac_analysis() only edits plain netlists right now, not .asc schematics directly -- "
-            "generate a netlist (File > Generate Netlist in LTspice) and point this at that file "
-            "instead, or edit the .ac directive in the schematic yourself."
-        )
+        return _set_ac_in_asc(path, f".ac {sweep_type} {points} {fstart:g} {fstop:g}", output_path)
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     new_directive = f".ac {sweep_type} {points} {fstart:g} {fstop:g}"
     ac_re = re.compile(r"^\.ac\b", re.IGNORECASE)
