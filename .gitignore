@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+# LTspice run output and generated files
+*.raw
+*.log
+*.op.raw
+*_parameterized.asc
+*_parameterized.net
+analytical_vs_empirical.png
+analytical_transfer_function.png
