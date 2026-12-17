@@ -114,3 +114,41 @@ def test_run_script_fast_section(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "FAST analytical Monte Carlo" in out and "percentile" in out and "Hurwitz stable" in out
     assert (tmp_path / "results" / "analytical_monte_carlo.png").exists()
+
+
+def test_analytical_at_samples_matches_random_run_and_compare_per_sample(tf):
+    from ltspice_mc import analytical_at_samples, compare_per_sample
+    ref = analytical_monte_carlo(tf, _dists(), n_samples=300, seed=3)
+    at = analytical_at_samples(tf, ref.parameters)
+    assert np.allclose(at.margin, ref.margin, rtol=1e-12)
+    assert np.allclose(np.sort_complex(at.poles[5]), np.sort_complex(ref.poles[5]))
+    text = compare_per_sample(ref.margin, ref.margin * 1.001)
+    assert "300 samples" in text and "correlation" in text
+
+
+def test_analytical_at_samples_rejects_unknown_names_and_ragged_input(tf):
+    from ltspice_mc import analytical_at_samples
+    with pytest.raises(ValueError):
+        analytical_at_samples(tf, {"X9": np.ones(3)})
+    with pytest.raises(ValueError):
+        analytical_at_samples(tf, {"R1": np.ones(3) * 1e4, "R2": np.ones(4) * 1e4})
+
+
+def test_kharitonov_summary_scope_label():
+    from ltspice_mc.stability import check_kharitonov_stability
+    k = check_kharitonov_stability([(1.0, 2.0), (1.0, 2.0), (1.0, 2.0)])
+    assert "[Monte Carlo samples]" in k.summary("Monte Carlo samples")
+    assert "[" not in k.summary().splitlines()[0]
+
+
+def test_run_script_per_sample_crosscheck(tmp_path, monkeypatch, capsys, tf):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("run_my_circuit", Path(__file__).parents[1] / "examples" / "run_my_circuit.py")
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(mod, "N_FAST_MC_SAMPLES", 2000)
+    ref = analytical_monte_carlo(tf, _dists(), n_samples=60, seed=9)
+    stack = ref.den_coeffs * 1.0           # stand-in for LTspice fitted D(s) rows (same values -> zero difference)
+    mod.run_fast_analytical_mc(NOTCH, _dists(), stack, ref.parameters)
+    out = capsys.readouterr().out
+    assert "Per-sample comparison" in out and "[analytical Monte Carlo" in out

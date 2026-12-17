@@ -291,6 +291,8 @@ plot_analytical_monte_carlo(res, save_path="results/analytical_monte_carlo.png")
 `run_my_circuit.py` runs it automatically (`RUN_FAST_ANALYTICAL_MC`, `N_FAST_MC_SAMPLES`). The complete theory
 and a function-by-function description of the code are in `docs/ltspice_mc_documentation.docx`.
 
+`analytical_at_samples(tf, mc_results.parameters)` evaluates the same H(s) at the *exact* component values an LTspice run drew, and `compare_per_sample` reports the sample-by-sample margin difference -- `run_my_circuit.py` prints this automatically, which separates model differences from random-stream noise.
+
 ## Module map
 
 | File | Responsibility |

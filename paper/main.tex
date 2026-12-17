@@ -1,0 +1,251 @@
+\documentclass[journal]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[hidelinks]{hyperref}
+\input{numbers.tex}
+
+\newcommand{\defeq}{\triangleq}
+\DeclareMathOperator{\Real}{Re}
+\newcommand{\todo}[1]{\textbf{[#1]}}
+
+\begin{document}
+
+\title{From Schematic to Stability Statistics: Symbolic Transfer Functions, Cross-Validation and Vectorised Monte Carlo for Analog Tolerance Analysis}
+
+\author{Paul~P.~Sotiriadis and Eirini~Kallitsounaki%
+\thanks{The authors are with the School of Electrical and Computer Engineering, National Technical University of Athens, 157~80~Athens, Greece (e-mail: pps@ieee.org).}%
+}
+
+\markboth{Preprint}{Sotiriadis and Kallitsounaki: From Schematic to Stability Statistics}
+
+\maketitle
+
+\begin{abstract}
+Tolerance analysis of analog circuits is usually carried out by repeated SPICE simulation: a simulator process is started for every Monte Carlo sample and its result is post-processed. We present an open-source pipeline that (i)~reads an LTspice schematic and recovers its connectivity, (ii)~derives the exact symbolic transfer function by modified nodal analysis (MNA), (iii)~identifies the same transfer function independently from the simulator's AC response, with automatic order selection, and cross-validates the two routes by root matching, and (iv)~compiles the exact transfer function into vectorised coefficient functions so that millions of tolerance draws are turned into poles and zeros by batched companion-matrix eigenvalues, without launching a simulator. On an active notch filter the vectorised solver agrees with the per-sample exact solution to \EonePoles\ relative error and runs at \RateMax\ million samples per second, about \SpeedupLo\ to \SpeedupHi\ times faster per sample than the LTspice Monte Carlo we measured. The percentiles of the stability margin agree with LTspice to within \MaxRelExact\,\% on the same component draws; a residual of this size remains unexplained and is reported. On a high-$Q$ Sallen--Key low-pass the method estimates an instability probability of \SKp\ from \SKn\ draws in about \SKsec\ s, a quantity that Kharitonov's test cannot give and that a 500-sample simulator run would miss with probability \SKzeroN\,\%. The individual ingredients are established; we state precisely which, and what the combination adds.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Analog circuits, Monte Carlo methods, modified nodal analysis, stability analysis, tolerance analysis, Kharitonov's theorem, SPICE.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\IEEEPARstart{C}{omponent} tolerances move the poles and zeros of every analog circuit, and designers need to know by how much and, for active circuits, whether stability can be lost. The standard workflow is a Monte Carlo run in a SPICE-class simulator~\cite{nagel1973,adi2021}: component values are drawn from tolerance distributions, the circuit is simulated once per draw, and the results are post-processed. For stability questions every sample must in addition be reduced to a transfer function or a pole set. The cost is dominated by simulator start-up and file handling rather than by the linear algebra, so a few hundred samples take minutes, and rare events, such as an instability probability of $10^{-3}$, are out of reach.
+
+For linear small-signal behaviour the circuit equations can instead be solved once, symbolically, by modified nodal analysis~\cite{ho1975}, and the resulting rational function evaluated for as many component draws as desired. Symbolic circuit analysers have existed since the 1980s~\cite{gielen1989} and open-source Python tools are available~\cite{hayes2022,slicap}. Monte Carlo evaluation of eigenvalues to estimate a probability of instability is likewise classical in control~\cite{stengel1991}. What a practising designer still lacks is a closed loop that starts from the schematic she already has, checks the symbolic result against the simulator she trusts, and only then spends the saved time on large-sample statistics.
+
+This paper describes such a loop and measures it. Our contributions are:
+\begin{enumerate}
+\item[C1] An end-to-end pipeline from an LTspice \texttt{.asc} schematic to the exact symbolic transfer function, including op-amp pin recognition, with no manual netlist export (Sec.~\ref{sec:parse}--\ref{sec:mna}).
+\item[C2] A cross-validation protocol that identifies the transfer function from the simulator's AC data (Levy least squares with AIC/BIC order selection and a conditioning gate) and compares it with the symbolic one by explicit root-matching rules and a three-level verdict (Sec.~\ref{sec:ident}--\ref{sec:xval}).
+\item[C3] A vectorised Monte Carlo of the exact transfer function, with an exactness test against the per-sample solution and a procedure that evaluates the model on the very draws used by a simulator run, so that sampling noise is removed from the comparison (Sec.~\ref{sec:fastmc}).
+\item[C4] A quantitative study on two circuits of what the speed buys: percentile agreement with LTspice on a notch filter, and the resolution of a $6\times10^{-4}$ instability probability on a Sallen--Key circuit, together with an explanation of why the Kharitonov box is the wrong tool for that question (Sec.~\ref{sec:results}).
+\end{enumerate}
+We do not claim that symbolic MNA, vectorised evaluation of symbolic expressions, Monte Carlo over eigenvalues, or Kharitonov analysis of circuits is new; Section~\ref{sec:related} lists where each appears. We claim the combination, its validation protocol, and the measurements. Section~\ref{sec:limits} states what the method cannot do and what we could not explain.
+
+\section{Related Work and Positioning}\label{sec:related}
+\textit{Symbolic circuit analysis.} ISAAC~\cite{gielen1989} was an early symbolic simulator for analog integrated circuits. Lcapy~\cite{hayes2022} is a Python package that builds and solves MNA equations with SymPy; it supports op-amps, extracts poles and zeros, and evaluates expressions on NumPy arrays through \texttt{lambdify}, but its paper describes neither Monte Carlo analysis nor LTspice schematic input. SLiCAP~\cite{slicap} accepts SPICE-like netlists, can generate them from LTspice and KiCad schematics, and offers symbolic and numeric transfer functions, pole-zero analysis, Routh arrays and DC variance analysis for tolerance budgets. A schematic-to-equation converter for MATLAB has been used to accelerate worst-case analysis~\cite{bak2024}: on an active low-pass filter the extreme-value analysis dropped from 247~s in LTspice to 11.5~s, and to 3.24~s with a parameter decomposition. That work addresses worst-case search, not stability or Monte Carlo.
+
+\textit{Tolerance and robustness analysis.} Worst-case frequency-response bounds have been obtained with Taylor models~\cite{trinchero2016} and graph-based symbolic expressions with constrained optimisation, verified against Monte Carlo~\cite{tlelo2014}. Pole and zero dispersion has been predicted from first-order sensitivities~\cite{dequeiroz1996}. Kharitonov's theorem~\cite{kharitonov1978,bhattacharyya1995} has been applied to circuit performance bounds under process variation~\cite{qian2010}. In control, Monte Carlo evaluation of closed-loop eigenvalues estimates the probability of instability~\cite{stengel1991}.
+
+\textit{Identification of poles and zeros.} Rational fitting of frequency responses goes back to Levy~\cite{levy1959} and Sanathanan and Koerner~\cite{sanathanan1963}; vector fitting~\cite{gustavsen1999,grivet2006} is the modern standard. Pole-zero identification of circuits from simulated frequency responses, with the difficulty of choosing the order, is discussed in~\cite{collantes2019}.
+
+\textit{SPICE automation.} The \texttt{spicelib} package~\cite{spicelib} edits LTspice schematics, runs simulations in parallel and provides Monte Carlo and worst-case toolkits that start the simulator for each sample.
+
+\textit{Positioning.} Based on the sources above and on web searches of the literature and of open-source software in December 2026, we did not find a published description that combines (a)~direct LTspice schematic input, (b)~a symbolic H(s) that is validated against an automatically order-selected empirical fit with an explicit verdict, and (c)~large-sample pole/stability Monte Carlo from the same symbolic model with a procedure to replay the simulator's draws. Absence from a search is not proof of absence, and each ingredient in isolation is not new.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=2pt, align=center, font=\footnotesize, minimum height=0.95cm, text width=2.05cm, fill=blue!6},
+  ref/.style={box, dashed, fill=orange!8},
+  outb/.style={box, fill=green!8},
+  arr/.style={-{Latex[length=2mm]}, thick}]
+  \node[box] (asc) at (0,1.5) {LTspice schematic (\texttt{.asc})};
+  \node[box] (parse) at (3.05,1.5) {Parser: nets by union--find, pin tables};
+  \node[box] (mna) at (6.1,1.5) {Symbolic MNA: exact $H(s)=N/D$};
+  \node[box] (comp) at (9.15,1.5) {Compile $N(\mathbf p),D(\mathbf p)$ to NumPy functions};
+  \node[box] (roots) at (12.2,1.5) {Batched eigenvalues: poles, zeros};
+  \node[outb] (stat) at (15.25,1.5) {$P$(unstable), margin percentiles, Kharitonov};
+  \node[ref] (ac) at (3.05,-0.2) {LTspice AC sweep};
+  \node[box] (fit) at (6.1,-0.2) {Levy fit, AIC/BIC, conditioning gate};
+  \node[outb] (cmp) at (9.15,-0.2) {Root matching: AGREE / CLOSE / DISAGREE};
+  \node[ref] (ltmc) at (15.25,-0.2) {LTspice Monte Carlo (reference)};
+  \draw[arr] (asc) -- (parse); \draw[arr] (parse) -- (mna); \draw[arr] (mna) -- (comp);
+  \draw[arr] (comp) -- (roots); \draw[arr] (roots) -- (stat);
+  \draw[arr] (ac) -- (fit); \draw[arr] (fit) -- (cmp); \draw[arr] (mna) -- (cmp);
+  \draw[arr, dashed] (ltmc) -- (stat);
+  \draw[arr, dashed] (asc.south) |- (ac.west);
+\end{tikzpicture}
+\caption{Pipeline. The upper row is the symbolic route, from schematic to stability statistics; the lower row is the empirical route used to validate it. Dashed boxes are runs of the simulator.}
+\label{fig:pipeline}
+\end{figure*}
+
+\section{Method}\label{sec:method}
+\subsection{Schematic parsing}\label{sec:parse}
+An LTspice \texttt{.asc} file is a list of \texttt{WIRE}, \texttt{FLAG}, \texttt{SYMBOL} and \texttt{SYMATTR} records. Connectivity is recovered with a disjoint-set (union--find) structure over grid points: the end points of each wire are united; a wire end that falls on the interior of another wire (a T-junction) is united with it; every symbol pin, located from the symbol's \texttt{.asy} pin offsets (or from built-in tables for the standard resistor, capacitor, inductor, voltage source and op-amp symbols) after applying the placement orientation ($R0/R90/R180/R270$ and the mirrored $M$ forms), is united with any wire it touches; and nets carrying the same flag name are united. Nets are named by their flag or numbered \texttt{N001}, \texttt{N002}, \dots; the net flagged \texttt{0} is ground. Elements that the analysis does not support raise an explicit error rather than being skipped.
+
+\subsection{Symbolic modified nodal analysis}\label{sec:mna}
+With node voltages $\mathbf v$ and the branch currents $\mathbf i$ of elements that cannot be written as admittances, MNA~\cite{ho1975} assembles
+\begin{equation}
+\mathbf M(s)\,\mathbf x=\mathbf b,\qquad \mathbf x=\begin{bmatrix}\mathbf v\\ \mathbf i\end{bmatrix},
+\label{eq:mna}
+\end{equation}
+with admittance stamps $1/R$, $sC$ and $1/(sL)$; a voltage source between nodes $p,m$ adds an unknown current $I_V$ to the KCL rows of $p$ and $m$ and the row $v_p-v_m=E$. An ideal op-amp is a nullor: the row $v_{+}-v_{-}=0$ together with an unknown output current $I_U$ in the KCL row of the output node. A finite-gain op-amp replaces that row by $v_o-A(s)(v_+-v_-)=0$ with the single-pole gain $A(s)=A_0\omega_p/(s+\omega_p)$, $\omega_p=2\pi\,\mathrm{GBW}/A_0$; the defaults $A_0=2\cdot10^{5}$ and $\mathrm{GBW}=1$~MHz are model parameters of the analysis and are \emph{not} read from the user's op-amp model. Supply pins are ignored. By Cramer's rule the transfer function from source $E$ to output $x_o$ is
+\begin{equation}
+H(s)=\frac{x_o}{E}=\frac{\det\mathbf M_o(s)}{\det\mathbf M(s)},
+\label{eq:cramer}
+\end{equation}
+where $\mathbf M_o$ is $\mathbf M$ with the column of $E$ replaced by $\mathbf b$; clearing fractions gives $H=N/D$ with $D\propto\det\mathbf M$. The system is solved in SymPy~\cite{meurer2017} with exact rational arithmetic whenever component values are numbers, so that cancellations such as the vanishing $s$-term of a notch numerator are exact.
+
+\textit{Worked example.} For the five-resistor, two-capacitor notch of Section~\ref{sec:results} the program returns
+\begin{align}
+D(s)&=a\,s^{2}+b\,s+1,\quad a=C_1C_2R_3R_4,\nonumber\\
+b&=C_1R_4+C_2R_3+C_2R_4,\nonumber\\
+H(s)&=-\frac{N_2s^{2}+N_1s+N_0}{R_1R_2\,D(s)},\label{eq:notch}\\
+N_2&=aR_2R_5,\quad N_0=R_2R_5,\nonumber\\
+N_1&=C_1R_2R_4R_5+C_2R_2R_3R_5\nonumber\\
+&\quad-C_2R_1R_4(R_2+R_5).\nonumber
+\end{align}
+With all resistors equal to $R$ and both capacitors equal to $C$, $N_1=0$ and $H(s)=-(R^2C^2s^2+1)/(R^2C^2s^2+3RCs+1)$, a notch at $\omega_0=1/RC$ with poles at $\omega_0(-3\pm\sqrt5)/2$; for $R=10$~k$\Omega$ and $C=100$~nF these are $-381.97$ and $-2618.03$~rad/s with zeros at $\pm j\,1000$~rad/s.
+
+\subsection{Empirical identification with order selection}\label{sec:ident}
+Given the simulator's complex response $H_k$ at frequencies $\omega_k$, $k=1..K$, we fit $\hat H(s)=\sum_{i=0}^{m}n_is^i/(s^n+\sum_{i=0}^{n-1}d_is^i)$ by Levy's linear least squares~\cite{levy1959}, minimising $\sum_k|D(j\omega_k)H_k-N(j\omega_k)|^2$ with real and imaginary parts stacked. Frequencies are normalised by $\omega_{\mathrm{ref}}=2\pi\sqrt{f_{\min}f_{\max}}$ before the fit. Levy's weighting biases the fit towards high frequencies; the iterative reweighting of~\cite{sanathanan1963} and vector fitting~\cite{gustavsen1999} reduce this and are not implemented. The pair $(m,n)$ is chosen over all candidates up to a maximum order by AIC or BIC~\cite{akaike1974,schwarz1978} with $2K$ real observations and $p=(m+1)+n$ parameters,
+\begin{equation}
+\mathrm{AIC}=2K\ln\frac{\mathrm{RSS}}{2K}+2p,\qquad
+\mathrm{BIC}=2K\ln\frac{\mathrm{RSS}}{2K}+p\ln 2K.
+\end{equation}
+Because the residual of an ill-conditioned high-order fit can be driven to the numerical floor, candidates whose least-squares system has a 2-norm condition number above $10^{10}$ are excluded before the criterion is applied. The condition number, the full ranking and the excluded candidates are always reported.
+
+\subsection{Cross-validation by root matching}\label{sec:xval}
+Poles (and, separately, zeros) of the symbolic and the fitted functions are matched one-to-one by the Hungarian algorithm on the distance $|a-e|$. A matched pair has relative error $|a-e|/\max(|a|,\omega_{lo})$ with $\omega_{lo}=2\pi f_{\min}$, which prevents a near-zero root from dominating. Only roots with $|\cdot|\le10\,\omega_{hi}$, $\omega_{hi}=2\pi f_{\max}$, count as in-band: roots of the fit far above the swept band are only weakly determined by the data and are reported but do not enter the verdict. The verdict is AGREE if the worst in-band relative error is below $10^{-3}$, CLOSE below $5\cdot10^{-2}$, and DISAGREE otherwise; the maximum magnitude (dB) and phase (degree) deviation over the sweep is reported alongside. The thresholds are design choices, not derived quantities.
+
+\subsection{Vectorised Monte Carlo}\label{sec:fastmc}
+After clearing fractions, $N(s)=\sum_kn_k(\mathbf p)s^k$ and $D(s)=\sum_kd_k(\mathbf p)s^k$ with every coefficient a polynomial in the component values $\mathbf p$. The coefficient expressions are compiled once with \texttt{lambdify} to NumPy functions. For $N_s$ draws, the coefficient arrays are evaluated in one call each; the poles are the eigenvalues of the $N_s$ companion matrices, obtained with one batched \texttt{numpy.linalg.eigvals} call~\cite{edelman1995,harris2020}; zeros likewise. Polynomials are conditioned by the substitution $s=\omega_{\mathrm{ref}}\sigma$, with $\omega_{\mathrm{ref}}$ the geometric mean of the nominal pole magnitudes, and large jobs are processed in chunks. The same distribution objects that drive the simulator runs generate the draws, and a non-positive component value is rejected. The stability margin of a draw is $\mu(\mathbf p)=\max_i\Real\lambda_i$; the draw is stable iff $\mu<0$. The fraction of unstable draws is reported with a Wilson 95\,\% interval; with no unstable draw among $N_s$ the one-sided bound is $\approx3/N_s$ (rule of three).
+
+\textit{Replaying a simulator run.} Given the component values that a simulator Monte Carlo drew, the same function evaluates $H(s)$ on exactly those values, so that row $i$ corresponds to simulator run $i$ and only model differences remain.
+
+\subsection{Three stability statements}
+We keep three claims apart. (i)~The Monte Carlo fraction is a statistical estimate, not a certificate. (ii)~A corner sweep is exhaustive only over the corners tested. (iii)~Kharitonov's theorem~\cite{kharitonov1978,bhattacharyya1995} certifies the whole box $\prod_k[d_k^{\min},d_k^{\max}]$ of denominator coefficients if the four extreme polynomials are Hurwitz. Because every $d_k$ is a function of the same few components, the sampled coefficient vectors fill only a low-dimensional subset of the box; the box therefore over-approximates the circuit family, and a failed Kharitonov test means ``not confirmed stable'', not ``unstable''. Our boxes are built from the sample extremes, so they are themselves sample-based.
+
+\section{Implementation}
+The method is implemented in Python (\texttt{ltspice\_mc}, version~0.9.0) on top of SymPy~\cite{meurer2017}, NumPy~\cite{harris2020} and \texttt{spicelib}~\cite{spicelib} for the simulator runs. The test suite has 237 tests, including the exactness test of Sec.~\ref{sec:results}-A. All numbers and figures in Sec.~\ref{sec:results} that do not come from an LTspice run are regenerated by \texttt{paper/experiments.py}.
+
+\section{Results}\label{sec:results}
+\subsection*{Set-up}
+\textit{Circuit~1} is the active notch filter of Sec.~\ref{sec:mna} with an LM741 op-amp macromodel, $R=10$~k$\Omega$, $C=100$~nF, Gaussian tolerances with the stated value as $3\sigma$: 5\,\% for all resistors and $C_1$, 6\,\% for $C_2$. The LTspice runs used 500 Monte Carlo samples with 8 simulations in parallel on a Windows PC \todo{authors: state LTspice version, CPU, and AC sweep range and points} and, as part of the same Monte Carlo, a temperature drawn uniformly from $-40$ to $125^\circ$C and applied through a \texttt{.temp} directive. The analytical model has no temperature. \textit{Circuit~2} is a Sallen--Key low-pass with the feedback capacitor $C_1$ from the first node to the output, $R_1=R_2=R_g=10$~k$\Omega$, $C_1=C_2=10$~nF and $R_f=19.55$~k$\Omega$, so that the gain is $K=1+R_f/R_g=2.955$; all six components are Gaussian with 1\,\% ($3\sigma$). It has been analysed analytically only; no LTspice run of Circuit~2 was made. Analytical timings are from a 2-vCPU Linux container (Python~3.13); LTspice timings are from the Windows PC, so speed-up factors compare different machines and are indicative.
+
+\subsection{Exactness of the vectorised solver}
+For \EoneN\ draws of Circuit~1 the poles and zeros from the batched solver were compared with the per-sample exact symbolic solution. The largest relative deviation is \EonePoles\ for poles and \EoneZeros\ for zeros, i.e.\ double-precision round-off. For Circuit~2 the denominator derived from the netlist matches the textbook expression $D(s)=R_1R_2C_1C_2s^2+[C_2(R_1+R_2)+R_1C_1(1-K)]s+1$ to \SKformula\ relative deviation on $2\cdot10^{4}$ draws.
+
+\subsection{Symbolic versus empirical transfer function (Circuit~1)}
+Table~\ref{tab:xval} compares the exact $H(s)$ with the fit of the LTspice AC data. The verdict is AGREE: the worst in-band relative error is $5.6\cdot10^{-5}$ (the zero pair), and the fitted response deviates from the exact one by at most 0.060~dB and $1.84^\circ$ over the sweep. The fit contains two further poles at $-2.40\cdot10^{6}$ and $-1.05\cdot10^{7}$~rad/s, two to three decades above the swept band; they belong to the LM741 macromodel, which the analytical model does not contain, and we do not interpret their values. BIC selected numerator order 2 and denominator order 4 (condition number $1.5\cdot10^{7}$). Five of the eight candidates examined were excluded by the gate, with condition numbers between $1.1\cdot10^{10}$ and $2.9\cdot10^{19}$; one of them, $(m,n)=(3,4)$, lies only just above the threshold, and we did not study the gate's sensitivity.
+
+\begin{table}[t]
+\caption{Notch filter: exact symbolic versus fitted roots (rad/s). Measured with LTspice; relative error as defined in Sec.~\ref{sec:xval}.}
+\label{tab:xval}
+\centering\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & Symbolic & Fitted from AC data & Rel.\ error\\
+\midrule
+Pole 1 & $-2618.03$ & $-2618.00$ & $1.4\cdot10^{-5}$\\
+Pole 2 & $-381.966$ & $-381.966$ & $6.5\cdot10^{-7}$\\
+Zero pair & $\pm j1000$ & $0.048\pm j1000.03$ & $5.6\cdot10^{-5}$\\
+Extra poles & --- & $-2.40\cdot10^{6}$, $-1.05\cdot10^{7}$ & out of band\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Percentiles of the stability margin (Circuit~1)}
+The analytical run used $2\cdot10^{5}$ draws (all \StableFrac\,\% stable; margin between \MarginMin\ and \MarginMax\ rad/s; zero frequency 5--95\,\% range \ZeroLo--\ZeroHi\ rad/s). Table~\ref{tab:pct} compares its percentiles with the 500-sample LTspice run. A direct comparison with the $2\cdot10^{5}$-draw reference is affected by sampling noise: the standard deviation of the median of 500 draws is \MedSE\ rad/s, falling as $N^{\SdSlope}$ ($\SdMedA$, $\SdMedB$, $\SdMedC$ rad/s at $N=500$, $5\,000$, $50\,000$). To remove it we regenerated the 500 component draws of the LTspice run from its seed and evaluated the exact model on them (column ``same 500''). The remaining difference LTspice minus analytical is at most \MaxAbsDiffExact~rad/s (\MaxRelExact\,\% of the margin) over the seven percentiles and \MedDiffExact~rad/s (\MedRelExact\,\%) at the median (Fig.~\ref{fig:pct}).
+
+\textit{This residual is not sampling noise.} Against the $2\cdot10^{5}$-draw reference the median differs by \MedDiffRef~rad/s, \MedZ\ standard errors of a 500-sample median (about 1 in 2\,000 simulated 500-draw runs is as far off), and on the identical draws it persists. The analytical model omits two things that the LTspice run includes: the temperature draw and the LM741 macromodel's behaviour beyond a single pole. A fit bias is unlikely at nominal values, where both fitted poles are within $1.4\cdot10^{-5}$ (relative) of the exact ones (Table~\ref{tab:xval}), but we have \emph{not} tested either explanation; the replay function and a run with the temperature fixed would do so. At 0.3--0.5\,\% of the margin the discrepancy is small compared with a $\pm$5\,\% tolerance, but it is a systematic difference between model and simulator.
+
+\begin{table}[t]
+\caption{Stability margin $\max\Real(\text{pole})$ (rad/s): percentiles of the exact model on $2\cdot10^{5}$ draws, on the 500 draws of the LTspice run, and of LTspice (measured). $\Delta$ = LTspice minus ``same 500''; SE = standard error of a 500-sample percentile.}
+\label{tab:pct}
+\centering\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}cccccccc@{}}
+\toprule
+Pct & Analyt.\ $2\!\cdot\!10^5$ & Same 500 & LTspice & $\Delta$ & $\Delta$ (\%) & SE\\
+\midrule
+\PercentileRows
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_ltspice_vs_analytical.pdf}
+\caption{Difference between the LTspice percentiles of the stability margin and the exact model, notch filter. Orange: same 500 component draws (model difference only). Grey squares: $2\cdot10^{5}$ independent draws (adds sampling noise). Band: 95\,\% range of the same percentile in simulated 500-sample runs.}
+\label{fig:pct}
+\end{figure}
+
+\subsection{Throughput}
+Table~\ref{tab:speed} gives the wall time of the vectorised solver (best of three, includes drawing and root finding). The first call, which compiles the coefficient functions, takes \FirstCallMs~ms. Substituting numbers into the symbolic function one sample at a time takes \BaselineMs~ms per sample, so vectorisation is worth a factor of about \BaselineSpeedup. The LTspice Monte Carlo took \LTlo--\LThi~s per sample (500 samples in 201.5 and 293.8~s in two runs with the same settings), i.e.\ \SpeedupLo\ to \SpeedupHi\ times more per sample than the solver at $10^{6}$ draws (\PerSampleUs~$\mu$s per sample); see Fig.~\ref{fig:speed}.
+
+\begin{table}[t]
+\caption{Vectorised solver, notch filter: wall time for $N$ draws.}
+\label{tab:speed}
+\centering\footnotesize
+\begin{tabular}{@{}rcc@{}}
+\toprule
+$N$ & time (s) & $10^{3}$ samples/s\\
+\midrule
+\ThroughputRows
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_throughput.pdf}
+\caption{Wall time versus number of Monte Carlo samples. The LTspice and per-sample lines extrapolate a per-sample cost measured at $N=500$ and $N=60$ respectively.}
+\label{fig:speed}
+\end{figure}
+
+\subsection{Rare events: a high-\texorpdfstring{$Q$}{Q} Sallen--Key (Circuit~2)}
+At nominal values the poles are $\SKpoleRe\pm j\SKpoleIm$~rad/s, a quality factor of about 22. The damping coefficient $b=C_2(R_1+R_2)+R_1C_1(1-K)$ is small and its sign changes for a small fraction of the draws, so the circuit is unstable with a small probability. Over \SKn\ draws (in \SKsec~s, \SKrate~million samples/s) \SKunst\ were unstable: $P=\SKp$, 95\,\% interval [\SKciLo, \SKciHi]; the three replicates of $10^{7}$ draws gave \SKrepA, \SKrepB\ and \SKrepC\ unstable draws. An independent estimator that evaluates the closed-form damping coefficient with a different random generator, without the symbolic pipeline, found \SKindUnst\ unstable among \SKn\ ($\SKindP$, [\SKindLo, \SKindHi]); the two counts differ by \SKz\ standard errors.
+
+Kharitonov's test on the coefficient box of $10^{6}$ draws returns maximum real parts of \SKkhA, \SKkhB, \SKkhC\ and \SKkhD~rad/s for $K_1$--$K_4$: two of the four extreme polynomials are unstable, so the box is ``not confirmed stable'' and carries no probability. A 500-sample simulator run expects \SKexpN\ unstable draws and observes none with probability \SKzeroN\,\%; resolving $P$ to the precision above with the simulator would take roughly \SKdays\ days at 0.5~s per sample (extrapolated from Circuit~1, not measured on Circuit~2). Figure~\ref{fig:rare} shows the damping distribution and the convergence of the estimate.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_rare_event.pdf}
+\caption{Sallen--Key low-pass. Left: distribution of the damping coefficient over $10^{6}$ draws (logarithmic counts); draws with non-positive damping (red) are unstable. Right: running estimate of $P$(unstable) with its 95\,\% Wilson interval; the vertical line marks the size of a simulator-scale run.}
+\label{fig:rare}
+\end{figure*}
+
+\subsection{Kharitonov box versus the sampled cloud (Circuit~1)}
+For the notch, the maximum real parts of the four Kharitonov polynomials are \KhA, \KhB, \KhC and \KhD~rad/s, so the box is certified stable. The least stable box polynomial ($K_3$) is about \KhWorstGap\,\% closer to the imaginary axis than the least stable sampled draw (\MarginMax~rad/s): the box is conservative, as Sec.~\ref{sec:method}-E predicts, but here it does not change the verdict.
+
+\section{Discussion and Limitations}\label{sec:limits}
+\textit{Model scope.} The method treats linear small-signal behaviour with resistors, capacitors, inductors, independent voltage sources and ideal or single-pole op-amps; it does not read the op-amp parameters from the vendor model, ignores supply pins, and has no temperature dependence. Where the simulator's op-amp matters, as for the extra fitted poles and possibly for the residual of Sec.~V-C, the analytical model is an approximation and should be treated as such.
+
+\textit{Scaling.} Symbolic solution cost grows quickly with circuit size; we measured only a seven-component circuit with a compile time of about \FirstCallMs~ms and make no claim for large circuits. A numeric batched MNA solve would scale better but loses the closed form.
+
+\textit{Evidence.} The LTspice comparison rests on one circuit, one machine and one 500-sample run per setting; the raw LTspice samples were not archived, only the printed percentiles. Circuit~2 was validated against a closed form, not against the simulator. The analytical and LTspice timings come from different machines.
+
+\textit{Identification.} Levy's estimator is biased by its weighting, roots beyond the swept band are only weakly determined, and the conditioning threshold and verdict thresholds are design choices.
+
+\textit{Reproducibility.} Code, tests and the experiment script are in the repository (directory \texttt{paper}); the LTspice measurements require LTspice and the schematic, and the script lists the reference values used.
+
+\section{Conclusion}
+A schematic, an exact symbolic model, an independent fit and a vectorised Monte Carlo can be chained so that the cheap model is validated against the expensive one before it is used for large-sample questions. On a notch filter the chain reproduces the simulator's stability-margin percentiles to within 0.5\,\% of the margin, with a residual we could not attribute; on a high-$Q$ Sallen--Key it resolves an instability probability of order $10^{-4}$ in seconds. The method inherits every limitation of linear symbolic analysis, and the open item is to replay the simulator's own per-sample results, with and without temperature, through the provided comparison function.
+
+\section*{Software Availability}
+The software is released under the MIT license at \url{https://github.com/erikallits/ltspice-monte-carlo-automation} (version 0.9.0).
+
+\section*{Acknowledgment}
+Portions of the software and of this manuscript were developed with the assistance of a large language model (Claude, Anthropic). The authors are responsible for the content.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

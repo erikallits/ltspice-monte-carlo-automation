@@ -39,7 +39,7 @@ import numpy as np
 
 from ltspice_mc import (
     MonteCarloEngine, OpAmpModel, Uniform, analytical_monte_carlo, auto_fit_transfer_function,
-    compare_margin_distributions,
+    compare_margin_distributions, analytical_at_samples, compare_per_sample,
     compare_analytical_vs_empirical, derive_transfer_function, interactive_parameterize,
     make_fitted_extractor, parse_schematic, set_ac_analysis, transfer_function_to_latex,
 )
@@ -233,7 +233,7 @@ def run_analytical_comparison(schematic_path, distributions, freq, h, order_resu
         print(f"[Note] Analytical derivation/comparison could not be completed: {type(exc).__name__}: {exc}\n")
 
 
-def run_fast_analytical_mc(schematic_path, distributions, ltspice_stack=None):
+def run_fast_analytical_mc(schematic_path, distributions, ltspice_stack=None, ltspice_params=None):
     """Vectorised Monte Carlo from the symbolic H(s); advisory -- never aborts the run."""
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     print(f"=== FAST analytical Monte Carlo: {N_FAST_MC_SAMPLES:,} samples (no LTspice) ===")
@@ -246,7 +246,7 @@ def run_fast_analytical_mc(schematic_path, distributions, ltspice_stack=None):
         res = analytical_monte_carlo(tf, distributions, n_samples=N_FAST_MC_SAMPLES, opamp=ANALYTICAL_OPAMP, seed=42)
         print(res.summary())
         sa = res.stability_analysis()
-        print(sa.kharitonov.summary())
+        print(sa.kharitonov.summary('analytical Monte Carlo: box over the exact D(s) coefficients'))
         ltspice_margins = None
         if ltspice_stack is not None:
             from ltspice_mc import stability_margin
@@ -255,6 +255,13 @@ def run_fast_analytical_mc(schematic_path, distributions, ltspice_stack=None):
             print(compare_margin_distributions(res.margin, ltspice_margins))
             print("(They use different random streams, and LTspice runs the real op-amp macromodel -- compare the "
                   "location and spread, not individual samples.)")
+            if ltspice_params is not None:
+                try:
+                    at = analytical_at_samples(tf, ltspice_params, opamp=ANALYTICAL_OPAMP)
+                    print()
+                    print(compare_per_sample(at.margin, ltspice_margins))
+                except Exception as exc:  # noqa: BLE001 - advisory
+                    print(f"[Note] Per-sample cross-check skipped: {type(exc).__name__}: {exc}")
         plot_analytical_monte_carlo(res, ltspice_margins, save_path=OUTPUT_DIR / "analytical_monte_carlo.png")
         print("Saved analytical_monte_carlo.png\n")
     except ImportError as exc:
@@ -390,13 +397,16 @@ def main():
 
     # Fast analytical Monte Carlo (seconds, any sample count) + cross-check against the LTspice run
     if RUN_FAST_ANALYTICAL_MC:
-        ltspice_stack = None
+        ltspice_stack, ltspice_params = None, None
         if mc_results is not None:
             try:
                 ltspice_stack = mc_results.stacked_den_coeffs()
+                ltspice_params = {k: np.asarray(v)[mc_results.success] for k, v in mc_results.parameters.items()}
+                if any(len(v) != len(ltspice_stack) for v in ltspice_params.values()):
+                    ltspice_params = None          # rows would not line up one-to-one with the fitted runs
             except ValueError:
                 ltspice_stack = None
-        run_fast_analytical_mc(result.output_path, result.distributions, ltspice_stack)
+        run_fast_analytical_mc(result.output_path, result.distributions, ltspice_stack, ltspice_params)
 
     # -------------------------------------------------------------------
     # PART 2: exhaustive corner sweep + Kharitonov robust stability

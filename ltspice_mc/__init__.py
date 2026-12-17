@@ -56,6 +56,8 @@ from .relationships import (
 from .analytical_monte_carlo import (
     AnalyticalMonteCarloResult,
     analytical_monte_carlo,
+    analytical_at_samples,
+    compare_per_sample,
     compare_margin_distributions,
 )
 from .schematic_analysis import (
@@ -147,7 +149,7 @@ __all__ = [
     "TransferFunctionComparison", "RootMatch", "OpAmpModel",
     "SchematicParseError", "UnsupportedSchematicError", "MissingValuesError",
     # fast vectorised Monte Carlo from the symbolic H(s) (no LTspice per sample)
-    "analytical_monte_carlo", "AnalyticalMonteCarloResult", "compare_margin_distributions",
+    "analytical_monte_carlo", "analytical_at_samples", "compare_per_sample", "AnalyticalMonteCarloResult", "compare_margin_distributions",
     # visualization
     "plot_histogram", "plot_pdf_cdf", "plot_summary_dashboard",
     "plot_contour", "plot_surface_3d", "plot_optimization_convergence",

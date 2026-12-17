@@ -289,3 +289,81 @@ def compare_margin_distributions(
         rel = abs(x - y) / max(abs(x), abs(y), 1e-300)
         lines.append(f"  {p:>9d}% {x:>26.5g} {y:>22.5g}   {100 * rel:9.2f}%")
     return "\n".join(lines)
+
+
+def analytical_at_samples(
+    tf: SymbolicTransferFunction,
+    parameters: Dict[str, Any],
+    values: Optional[Dict[str, float]] = None,
+    opamp: OpAmpSpec = "ideal",
+    chunk_size: int = 100_000,
+) -> AnalyticalMonteCarloResult:
+    """
+    Evaluates the schematic-derived H(s) at GIVEN component values -- e.g. the exact values an
+    LTspice Monte Carlo drew (`MonteCarloResults.parameters`) -- instead of drawing new ones.
+    Row i of the result is then directly comparable with LTspice run i, which removes the random
+    stream from the comparison and leaves only model differences (op-amp macromodel, fit error).
+    """
+    t0 = time.perf_counter()
+    net = tf.netlist
+    passive_names = [e.name for e in net.passives]
+    given = [n for n in passive_names if n in parameters]
+    if not given:
+        raise ValueError(f"None of the given parameter arrays matches a component of the schematic "
+                         f"({passive_names}); got {list(parameters)}")
+    arrays = {n: np.asarray(parameters[n], dtype=float) for n in given}
+    n_samples = len(next(iter(arrays.values())))
+    if any(len(a) != n_samples for a in arrays.values()):
+        raise ValueError("All parameter arrays must have the same length.")
+    medians = {n: float(np.median(a)) for n, a in arrays.items()}
+    base = net.resolve_values({**medians, **(values or {})})
+    nominal_for_w = {**base, **medians}
+    nominal_poles = tf.poles(nominal_for_w, opamp)
+    nominal_zeros = tf.zeros(nominal_for_w, opamp)
+    mags = [abs(p) for p in nominal_poles if abs(p) > 0]
+    w_ref = float(np.exp(np.mean(np.log(mags)))) if mags else 1.0
+    params = {n: arrays.get(n, np.full(n_samples, base[n])) for n in passive_names}
+    if any((v <= 0).any() for v in params.values()):
+        raise ValueError("A given component value is <= 0.")
+    fns = _compile_coefficients(tf, opamp)
+    num_parts, den_parts, pole_parts, zero_parts = [], [], [], []
+    for lo in range(0, n_samples, chunk_size):
+        hi = min(n_samples, lo + chunk_size)
+        args = [params[name][lo:hi] for name in fns.symbols]
+        den = _eval_coefficients(fns.den_fns, args, hi - lo)
+        num = _eval_coefficients(fns.num_fns, args, hi - lo)
+        lead = den[:, :1]
+        den_parts.append(den / lead)
+        num_parts.append(num / lead)
+        pole_parts.append(_batched_roots(den, w_ref))
+        zero_parts.append(_batched_roots(num, w_ref))
+    return AnalyticalMonteCarloResult(
+        n_samples=n_samples, seed=-1,
+        opamp_label=_opamp_label(_opamp_model(opamp)) if tf.netlist.opamps else "passive network (no op-amp)",
+        parameters=params, sampled_names=given,
+        num_coeffs=np.concatenate(num_parts), den_coeffs=np.concatenate(den_parts),
+        poles=np.concatenate(pole_parts), zeros=np.concatenate(zero_parts),
+        nominal_poles=nominal_poles, nominal_zeros=nominal_zeros,
+        elapsed_s=time.perf_counter() - t0,
+        notes=["evaluated at externally supplied component values (no random draw)"],
+    )
+
+
+def compare_per_sample(analytical_margin: np.ndarray, empirical_margin: np.ndarray) -> str:
+    """Sample-by-sample comparison of two margin vectors computed from the SAME component values."""
+    a, b = np.asarray(analytical_margin, float), np.asarray(empirical_margin, float)
+    if a.shape != b.shape:
+        raise ValueError(f"shape mismatch: {a.shape} vs {b.shape}")
+    d = b - a
+    rel = np.abs(d) / np.maximum(np.abs(a), 1e-300)
+    corr = float(np.corrcoef(a, b)[0, 1]) if len(a) > 2 else float("nan")
+    return "\n".join([
+        f"Per-sample comparison on the SAME component values ({len(a)} samples):",
+        f"  LTspice - analytical margin: mean {d.mean():+.4g}, std {d.std():.4g}, "
+        f"max |diff| {np.abs(d).max():.4g} rad/s",
+        f"  relative difference: median {100 * np.median(rel):.4f}%, 95th pct {100 * np.percentile(rel, 95):.4f}%, "
+        f"max {100 * rel.max():.4f}%",
+        f"  correlation of the two margins: {corr:.6f}",
+        "  (A small constant offset = op-amp macromodel / fit effect; a large or noisy difference = "
+        "a real discrepancy worth investigating.)",
+    ])

@@ -758,8 +758,11 @@ class KharitonovResult:
     def all_stable(self) -> bool:
         return all(self.stable.values())
 
-    def summary(self) -> str:
-        lines = [f"Kharitonov robust stability: {'STABLE' if self.all_stable else 'NOT CONFIRMED STABLE'}"]
+    def summary(self, scope: Optional[str] = None) -> str:
+        """`scope` says WHICH coefficient box this is (e.g. 'Monte Carlo samples'), so that the
+        Monte Carlo, corner and analytical blocks in one printout can be told apart."""
+        where = f" [{scope}]" if scope else ""
+        lines = [f"Kharitonov robust stability{where}: {'STABLE' if self.all_stable else 'NOT CONFIRMED STABLE'}"]
         for name in ("K1", "K2", "K3", "K4"):
             verdict = "stable" if self.stable[name] else "UNSTABLE"
             max_real = float(np.max(self.roots[name].real))
@@ -861,7 +864,9 @@ class StabilityAnalysis:
                 f"corners were Hurwitz stable ({100 * self.stable_fraction:.2f}%). Exhaustive over the "
                 "corners you chose to check, not necessarily between them."
             )
-        lines = [headline, "", self.kharitonov.summary()]
+        scope = ("box over the fitted D(s) coefficients of the Monte Carlo samples" if self.source == "monte_carlo"
+                 else "box over the fitted D(s) coefficients of the corner runs")
+        lines = [headline, "", self.kharitonov.summary(scope)]
         return "\n".join(lines)
 
 
