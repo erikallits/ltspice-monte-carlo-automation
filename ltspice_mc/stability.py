@@ -272,9 +272,12 @@ def _format_coefficient_latex(value: float, sig_figs: int = 4) -> str:
         return "0"
     abs_val = abs(value)
     if abs_val >= 1e4 or abs_val < 1e-3:
-        exponent = int(math.floor(math.log10(abs_val)))
-        mantissa = value / (10.0 ** exponent)
-        mantissa_str = f"{mantissa:.{max(sig_figs - 1, 1)}g}"
+        # Format in scientific notation FIRST and parse it back: Python's
+        # own rounding then handles the carry (99999999.99999999 -> 1.000e+08),
+        # which floor(log10(.)) alone does not -- that produced "10 x 10^7".
+        mantissa_txt, exponent_txt = f"{value:.{max(sig_figs - 1, 0)}e}".split("e")
+        exponent = int(exponent_txt)
+        mantissa_str = f"{float(mantissa_txt):.{sig_figs}g}"
         return f"{mantissa_str} \\times 10^{{{exponent}}}"
     return f"{value:.{sig_figs}g}"
 

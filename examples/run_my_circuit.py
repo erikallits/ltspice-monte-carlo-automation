@@ -31,19 +31,24 @@ Requires a local LTspice + spicelib install to actually run:
 """
 from pathlib import Path
 import time
+
 import matplotlib.pyplot as plt
 import numpy as np
 
 from ltspice_mc import (
-    MonteCarloEngine, Uniform, interactive_parameterize,
-    make_fitted_extractor, set_ac_analysis, transfer_function_to_latex,
+    MonteCarloEngine, OpAmpModel, Uniform, auto_fit_transfer_function,
+    compare_analytical_vs_empirical, derive_transfer_function, interactive_parameterize,
+    make_fitted_extractor, parse_schematic, set_ac_analysis, transfer_function_to_latex,
 )
 from ltspice_mc.visualization import (
-    plot_order_selection, plot_splane_stability, plot_stability_margin_histogram,
-    plot_summary_dashboard, plot_temperature_stability_profile, plot_transfer_function_latex,
+    plot_analytical_vs_empirical, plot_order_selection, plot_splane_stability,
+    plot_stability_margin_histogram, plot_summary_dashboard, plot_symbolic_transfer_function,
+    plot_temperature_stability_profile, plot_transfer_function_latex,
 )
 
+# =============================================================================
 # CONFIG -- edit this block for your circuit; nothing below should need it.
+# =============================================================================
 
 CIRCUIT_PATH = Path("circuit.asc")   # your schematic or netlist
 
@@ -70,8 +75,23 @@ AC_SWEEP_POINTS_PER_DECADE = 100
 AC_SWEEP_FSTART = 1.0
 AC_SWEEP_FSTOP = 1e6
 
+# Analytical vs empirical transfer function ---------------------------------
+# Derives H(s) from the SCHEMATIC ALONE by symbolic modified nodal analysis
+# (no simulator, no fitting), then compares its poles/zeros and frequency
+# response with the H(s) fitted from the nominal LTspice AC sweep. Needs
+# sympy (pip install sympy) and an .asc schematic; skipped with a note if
+# either is missing. Component values come from the tolerances you chose
+# in the parameter-discovery step.
+RUN_ANALYTICAL = True
+ANALYTICAL_OPAMP = "ideal"           # "ideal" (A -> infinity) or e.g. OpAmpModel(a0=2e5, gbw_hz=1e6)
+                                      # The real op-amp macromodel (e.g. LM741) has extra internal
+                                      # poles/zeros, so expect the empirical order to be >= analytical
+                                      # unless the sweep stops well below them.
+LTSPICE_SYMBOL_DIRS = []             # extra folders holding the .asy symbol files (op-amp pin layout);
+                                      # the standard LTspice lib/sym folders are searched automatically.
+
 RUN_MONTE_CARLO = True
-N_MC_SAMPLES = 1000
+N_MC_SAMPLES = 500
 
 RUN_CORNER_SWEEP = True
 CORNER_POINTS_PER_PARAM = 3          # e.g. 3 -> (min, nominal, max) per component/temperature
@@ -107,6 +127,47 @@ def print_first_errors(errors, n_expected, label, limit=5):
     print(f"[Note] {len(failed)} of {n_expected} {label} failed. First {min(limit, len(failed))} reason(s):")
     for i, e in failed[:limit]:
         print(f"    #{i}: {e}")
+
+
+def _node_of(signal):
+    """'V(vout)' -> 'vout' (None stays None)."""
+    if signal is None:
+        return None
+    return signal[2:-1] if signal.upper().startswith("V(") and signal.endswith(")") else signal
+
+
+def run_analytical_comparison(schematic_path, distributions, freq, h, order_result):
+    """Derive H(s) from the schematic by symbolic MNA and compare with the empirical fit.
+    Never aborts the run: any problem is reported and the stability analysis carries on."""
+    print("=== Analytical transfer function from the schematic (symbolic MNA) ===")
+    if Path(schematic_path).suffix.lower() != ".asc":
+        print("[Note] Analytical derivation needs an .asc schematic; skipped.\n")
+        return
+    try:
+        net = parse_schematic(schematic_path, extra_symbol_dirs=LTSPICE_SYMBOL_DIRS)
+        print(net.summary())
+        values = {name: dist.nominal for name, dist in distributions.items() if name in {e.name for e in net.passives}}
+        tf = derive_transfer_function(net, output=_node_of(OUT_SIGNAL), input_node=_node_of(IN_SIGNAL))
+        print()
+        print("Exact symbolic transfer function:")
+        print("  " + tf.latex(ANALYTICAL_OPAMP))
+        print(f"With the nominal component values ({', '.join(f'{k}={v:g}' for k, v in values.items())}):")
+        print("  " + tf.latex_numeric(values, ANALYTICAL_OPAMP))
+        print()
+        comparison = compare_analytical_vs_empirical(
+            tf, freq, h, values=values, opamp=ANALYTICAL_OPAMP, fit=order_result,
+        )
+        print(comparison.summary())
+        plot_analytical_vs_empirical(comparison, save_path="analytical_vs_empirical.png")
+        plot_symbolic_transfer_function(
+            tf.latex(ANALYTICAL_OPAMP), subtitle="derived from the schematic by symbolic MNA",
+            save_path="analytical_transfer_function.png",
+        )
+        print("Saved analytical_vs_empirical.png and analytical_transfer_function.png\n")
+    except ImportError as exc:
+        print(f"[Note] {exc}\n")
+    except Exception as exc:  # noqa: BLE001 - deliberately broad: this section is advisory
+        print(f"[Note] Analytical derivation/comparison could not be completed: {type(exc).__name__}: {exc}\n")
 
 
 def main():
@@ -154,8 +215,11 @@ def main():
     # (and therefore Kharitonov) meaningless.
     # -------------------------------------------------------------------
     print(f"Determining transfer function order (max_order={MAX_ORDER}, criterion={ORDER_CRITERION})...")
-    order_result = engine.determine_transfer_function_order(
-        OUT_SIGNAL, IN_SIGNAL, max_order=MAX_ORDER, criterion=ORDER_CRITERION,
+    # One nominal simulation; its (freq, H) data feed BOTH the automatic order
+    # selection and the analytical-vs-empirical comparison further down.
+    nominal_freq, nominal_h = engine.simulate_nominal_ac(OUT_SIGNAL, IN_SIGNAL)
+    order_result = auto_fit_transfer_function(
+        nominal_freq, nominal_h, max_order=MAX_ORDER, criterion=ORDER_CRITERION,
     )
     print(order_result.summary())
     print()
@@ -177,6 +241,14 @@ def main():
     print("Transfer function (from the fitted coefficients):")
     print(f"  {transfer_function_to_latex(best.num_coeffs, best.den_coeffs)}")
     print("Saved transfer_function.png (also opens in its own window at the end)\n")
+
+    # -------------------------------------------------------------------
+    # Analytical H(s) from the schematic (symbolic MNA) vs the fit above
+    # -------------------------------------------------------------------
+    if RUN_ANALYTICAL:
+        # Parse the parameterized copy: same topology/geometry as your schematic, but every
+        # selected component now carries its {name} and .param value.
+        run_analytical_comparison(result.output_path, result.distributions, nominal_freq, nominal_h, order_result)
 
     extract_den = make_fitted_extractor(
         OUT_SIGNAL, IN_SIGNAL, order_result.best.num_order, order_result.best.den_order,

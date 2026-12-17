@@ -222,6 +222,52 @@ an op-amp's *own* internal characteristics (open-loop gain, GBW, offset) — a r
 fixed, non-parameterized subcircuit, and there's no way to manufacture tunability that isn't actually in
 the model.
 
+### Analytical transfer function from the schematic (symbolic MNA) vs the empirical fit
+
+`schematic_analysis.py` derives H(s) from the `.asc` file **alone**, with no simulator and no fitting, and
+then checks it against the H(s) that `auto_fit_transfer_function()` identifies from AC data:
+
+```python
+from ltspice_mc import (parse_schematic, derive_transfer_function, compare_analytical_vs_empirical,
+                        reference_ac_response, OpAmpModel)
+
+net = parse_schematic("circuit.asc")            # wires/flags/symbols -> netlist (print(net.summary()))
+tf  = derive_transfer_function(net, output="vout", input_node="vin")
+print(tf.latex())                               # exact symbolic H(s), generated from the solved expression
+vals = {"R1": 10e3, "R2": 10e3, "R3": 10e3, "R4": 10e3, "R5": 10e3, "C1": 10e-9, "C2": 10e-9}
+print(tf.latex_numeric(vals), tf.poles(vals), tf.zeros(vals))
+
+# freq, h = engine.simulate_nominal_ac("V(vout)", "V(vin)")      # the real LTspice sweep ...
+freq = ...; h = reference_ac_response(net, freq, vals, input_node="vin")   # ... or the offline stand-in
+cmp = compare_analytical_vs_empirical(tf, freq, h, values=vals, opamp="ideal")   # or OpAmpModel(2e5, 1e6)
+print(cmp.summary())                            # every pole/zero paired, rel. error, stability, verdict
+```
+
+`examples/run_my_circuit.py` does this automatically (`RUN_ANALYTICAL = True`): it prints the netlist it
+recovered, the symbolic and numeric H(s), the comparison, and saves `analytical_vs_empirical.png` and
+`analytical_transfer_function.png`.
+
+How the netlist is recovered: nets come from union-find over wire endpoints, T-junctions, pins that land
+on a wire, and same-named flags. **Pin positions are read from the symbol's own `.asy` file** (searched in
+the schematic's folder, `extra_symbol_dirs`, the `LTSPICE_SYM_DIR` environment variable and the standard
+LTspice `lib/sym` folders); only if that file cannot be found does it fall back to built-in offsets, and a
+warning is recorded for any symbol whose built-in layout was not verified (`net.warnings`).
+
+Scope and honesty notes:
+
+- Supported: R, C, L, independent voltage sources (AC magnitude from `AC <mag>` in Value/Value2) and
+  op-amps. Anything else raises `UnsupportedSchematicError` instead of being silently ignored.
+- The op-amp is **ideal** (exact A -> infinity limit) or **single-pole** (`OpAmpModel`). A vendor macromodel
+  such as the LM741 has additional internal poles and zeros, so on real LTspice data the empirical order can
+  legitimately exceed the analytical one; the comparison separates roots inside the swept band from roots far
+  outside it, and flags unmatched ones rather than hiding them.
+- Component values missing from the schematic stay symbolic; numeric results need `values={...}` (or a
+  `.param`/literal in the schematic) and name any component that is still unresolved (`MissingValuesError`).
+- `reference_ac_response()` is an independent numerical solver written for offline testing. It is **not**
+  LTspice: agreement with it validates the algebra and the fitter; agreement with real LTspice data is what
+  validates the netlist recovery.
+- `.asc` only; `sympy` is required (imported lazily, so the rest of the package does not need it).
+
 ## Module map
 
 | File | Responsibility |
@@ -233,6 +279,7 @@ the model.
 | `relationships.py` | E-series (E6/E12/E24/E96) snapping + explicit component-to-component relationship equations |
 | `optimization.py` | `CircuitOptimizer` — scipy.optimize-driven search over LTspice runs |
 | `stability.py` | Transfer-function extraction (analytical + least-squares fit) and Kharitonov robust stability |
+| `schematic_analysis.py` | `.asc` -> netlist, symbolic MNA H(s), reference AC solver, analytical-vs-empirical comparison |
 | `runner.py` | spicelib `SimRunner`/`AscEditor`/`SpiceEditor` wrapper — the only module requiring spicelib |
 | `engine.py` | `MonteCarloEngine` — sampling/sweep/corner grid → parallel runs → callback → NumPy aggregation |
 | `visualization.py` | Histograms, PDF/CDF, dashboard, contour/surface plots, s-plane stability plot |

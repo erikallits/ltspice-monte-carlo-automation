@@ -453,3 +453,98 @@ def plot_transfer_function_latex(
 
 
 
+
+
+def plot_symbolic_transfer_function(
+    latex: str,
+    title: str = "Analytical transfer function (from the schematic)",
+    subtitle: Optional[str] = None,
+    fontsize: int = 16,
+    save_path: Optional[Union[str, Path]] = None,
+) -> Figure:
+    """
+    Typesets a LaTeX string (e.g. SymbolicTransferFunction.latex()) in its own
+    figure/window. Uses matplotlib's mathtext, which covers what SymPy emits
+    for rational H(s); if mathtext rejects an expression the raw string is
+    shown instead so the window never comes up blank.
+    """
+    width = max(9.0, min(24.0, 5.0 + 0.045 * len(latex)))
+    fig = plt.figure(figsize=(width, 3.8))
+    try:
+        fig.canvas.manager.set_window_title(title)
+    except Exception:
+        pass
+    fig.text(0.5, 0.94, title, ha="center", va="top", fontsize=13, fontweight="bold")
+    txt = fig.text(0.5, 0.50, f"${latex}$", ha="center", va="center", fontsize=fontsize)
+    try:
+        fig.canvas.draw()
+    except Exception:
+        txt.set_text(latex)
+        txt.set_fontsize(10)
+    if subtitle:
+        fig.text(0.5, 0.07, subtitle, ha="center", va="bottom", fontsize=9, color="#555555")
+    if save_path:
+        fig.savefig(save_path, dpi=150, bbox_inches="tight")
+    return fig
+
+
+def plot_analytical_vs_empirical(
+    comparison,
+    save_path: Optional[Union[str, Path]] = None,
+    title: str = "Analytical (schematic MNA) vs empirical (fitted) transfer function",
+) -> Figure:
+    """
+    Left: Bode magnitude/phase -- measured data (dots), exact analytical H(s)
+    (solid), fitted H(s) (dashed). Right: pole-zero map of both on a symmetric-log
+    s-plane (x = pole, o = zero; hollow = analytical, filled = empirical).
+    `comparison` is a schematic_analysis.TransferFunctionComparison.
+    """
+    c = comparison
+    if c.freq_hz is None:
+        raise ValueError("comparison carries no frequency data to plot")
+    f = c.freq_hz
+    teal, red, gold = "#16697A", "#C0392B", "#B8860B"
+    fig = plt.figure(figsize=(13, 6.2), constrained_layout=True)
+    gs = fig.add_gridspec(2, 2, width_ratios=[1.25, 1])
+    ax_m = fig.add_subplot(gs[0, 0])
+    ax_p = fig.add_subplot(gs[1, 0], sharex=ax_m)
+    ax_s = fig.add_subplot(gs[:, 1])
+
+    step = max(1, len(f) // 120)
+    mag = lambda h: 20 * np.log10(np.maximum(np.abs(h), 1e-300))
+    ph = lambda h: np.unwrap(np.angle(h)) * 180 / np.pi
+    for ax, fn, lab in ((ax_m, mag, "Magnitude (dB)"), (ax_p, ph, "Phase (deg)")):
+        if c.h_data is not None:
+            ax.semilogx(f[::step], fn(c.h_data)[::step], "o", ms=3.5, color=gold, label="AC data")
+        ax.semilogx(f, fn(c.h_analytical), "-", lw=1.8, color=teal, label="analytical (MNA)")
+        ax.semilogx(f, fn(c.h_empirical), "--", lw=1.4, color=red, label="empirical (fit)")
+        ax.set_ylabel(lab)
+        ax.grid(alpha=0.3)
+    ax_p.set_xlabel("Frequency (Hz)")
+    ax_m.legend(loc="best", fontsize=9)
+    ax_m.set_title(f"{c.opamp_label}  |  verdict: {c.verdict}", fontsize=10)
+
+    for matches, marker in ((c.pole_matches, "x"), (c.zero_matches, "o")):
+        a = [m.analytical for m in matches if m.analytical is not None]
+        e = [m.empirical for m in matches if m.empirical is not None]
+        what = "poles" if marker == "x" else "zeros"
+        # 'x' is an unfilled marker (colour only); 'o' is drawn hollow for analytical, filled for empirical.
+        if a:
+            kw = dict(color=teal, linewidths=2.0) if marker == "x" else dict(facecolors="none", edgecolors=teal, linewidths=1.8)
+            ax_s.scatter([z.real for z in a], [z.imag for z in a], s=110, marker=marker, label=f"analytical {what}", **kw)
+        if e:
+            ax_s.scatter([z.real for z in e], [z.imag for z in e], s=30, marker=marker, color=red, label=f"empirical {what}")
+    lin = max(10.0, 100 * 2 * np.pi * c.sweep_hz[0])   # wide linear core keeps ticks near the origin readable
+    ax_s.set_xscale("symlog", linthresh=lin)
+    ax_s.set_yscale("symlog", linthresh=lin)
+    ax_s.axvline(0, color="#888", lw=0.8)
+    ax_s.axhline(0, color="#888", lw=0.8)
+    ax_s.set_xlabel("Re(s)  (rad/s, symlog)")
+    ax_s.set_ylabel("Im(s)  (rad/s, symlog)")
+    ax_s.set_title("s-plane", fontsize=10)
+    ax_s.grid(alpha=0.3)
+    ax_s.legend(fontsize=8, loc="best")
+    fig.suptitle(title, fontsize=12, fontweight="bold")
+    if save_path:
+        fig.savefig(save_path, dpi=150, bbox_inches="tight")
+    return fig

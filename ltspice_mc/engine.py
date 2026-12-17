@@ -303,6 +303,24 @@ class MonteCarloEngine:
         """
         from .stability import auto_fit_transfer_function
 
+        freq, h = self.simulate_nominal_ac(out_signal, in_signal, nominal_params)
+        return auto_fit_transfer_function(freq, h, max_order=max_order, criterion=criterion)
+
+    def simulate_nominal_ac(
+        self,
+        out_signal: str,
+        in_signal: Optional[str] = None,
+        nominal_params: Optional[Dict[str, float]] = None,
+    ):
+        """
+        Runs ONE simulation at `nominal_params` (default: the center of every
+        registered distribution) and returns (freq_hz, h_complex) for
+        H = V(out)/V(in) (or V(out) alone if in_signal is None). This is the
+        EMPIRICAL data that determine_transfer_function_order() fits, exposed
+        so the same sweep can also be handed to
+        schematic_analysis.compare_analytical_vs_empirical() without a second
+        simulation.
+        """
         if nominal_params is None:
             nominal_params = {
                 name: _distribution_center(spec.distribution, name)
@@ -314,7 +332,7 @@ class MonteCarloEngine:
         raw = self._read_raw(raw_path, None)
         freq = get_axis(raw)
         h = get_signal(raw, out_signal) / get_signal(raw, in_signal) if in_signal else get_signal(raw, out_signal)
-        return auto_fit_transfer_function(freq, h, max_order=max_order, criterion=criterion)
+        return freq, h
 
     # -- execution ------------------------------------------------------
 

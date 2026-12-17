@@ -186,6 +186,14 @@ class TestTransferFunctionLatex(unittest.TestCase):
         self.assertIn("\\times 10^{7}", latex)
         self.assertNotIn("e+07", latex)  # must not leak Python's float repr
 
+    def test_mantissa_never_rounds_up_to_ten(self):
+        # Regression: a coefficient a hair below 1e8 (typical of a fit) must
+        # render as "1 x 10^{8}", not "10 x 10^{7}".
+        from ltspice_mc.stability import transfer_function_to_latex
+        latex = transfer_function_to_latex([1.0], [1.0, 99999999.99999999])
+        self.assertIn("1 \\times 10^{8}", latex)
+        self.assertNotIn("10 \\times", latex)
+
     def test_scientific_notation_for_tiny_values(self):
         from ltspice_mc.stability import transfer_function_to_latex
         latex = transfer_function_to_latex([1e-7], [1.0, 2.5e-5])

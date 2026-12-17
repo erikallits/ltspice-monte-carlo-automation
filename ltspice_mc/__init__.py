@@ -53,6 +53,21 @@ from .relationships import (
     resolve_with_relationships,
     snap_to_series,
 )
+from .schematic_analysis import (
+    Element,
+    MissingValuesError,
+    OpAmpModel,
+    RootMatch,
+    SchematicNetlist,
+    SchematicParseError,
+    SymbolicTransferFunction,
+    TransferFunctionComparison,
+    UnsupportedSchematicError,
+    compare_analytical_vs_empirical,
+    derive_transfer_function,
+    parse_schematic,
+    reference_ac_response,
+)
 from .stability import (
     AutoFitResult,
     CornerRun,
@@ -88,6 +103,8 @@ from .visualization import (
     plot_surface_3d,
     plot_temperature_stability_profile,
     plot_transfer_function_latex,
+    plot_analytical_vs_empirical,
+    plot_symbolic_transfer_function,
 )
 
 __all__ = [
@@ -117,12 +134,17 @@ __all__ = [
     "is_hurwitz_stable", "kharitonov_polynomials", "check_kharitonov_stability",
     "check_all_runs_stable", "build_stability_analysis", "stability_margin",
     "transfer_function_to_latex",
+    # schematic -> analytical H(s) (symbolic MNA) and analytical-vs-empirical comparison
+    "parse_schematic", "derive_transfer_function", "reference_ac_response",
+    "compare_analytical_vs_empirical", "SchematicNetlist", "Element", "SymbolicTransferFunction",
+    "TransferFunctionComparison", "RootMatch", "OpAmpModel",
+    "SchematicParseError", "UnsupportedSchematicError", "MissingValuesError",
     # visualization
     "plot_histogram", "plot_pdf_cdf", "plot_summary_dashboard",
     "plot_contour", "plot_surface_3d", "plot_optimization_convergence",
     "plot_splane_stability", "plot_order_selection",
     "plot_stability_margin_histogram", "plot_temperature_stability_profile",
-    "plot_transfer_function_latex",
+    "plot_transfer_function_latex", "plot_analytical_vs_empirical", "plot_symbolic_transfer_function",
 ]
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
