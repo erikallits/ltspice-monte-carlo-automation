@@ -51,7 +51,7 @@ We do not claim that symbolic MNA, vectorised evaluation of symbolic expressions
 
 \textit{Tolerance and robustness analysis.} Worst-case frequency-response bounds have been obtained with Taylor models~\cite{trinchero2016} and graph-based symbolic expressions with constrained optimisation, verified against Monte Carlo~\cite{tlelo2014}. Pole and zero dispersion has been predicted from first-order sensitivities~\cite{dequeiroz1996}. Kharitonov's theorem~\cite{kharitonov1978,bhattacharyya1995} has been applied to circuit performance bounds under process variation~\cite{qian2010}. In control, Monte Carlo evaluation of closed-loop eigenvalues estimates the probability of instability~\cite{stengel1991}.
 
-\textit{Identification of poles and zeros.} Rational fitting of frequency responses goes back to Levy~\cite{levy1959} and Sanathanan and Koerner~\cite{sanathanan1963}; vector fitting~\cite{gustavsen1999,grivet2006} is the modern standard. Pole-zero identification of circuits from simulated frequency responses, with the difficulty of choosing the order, is discussed in~\cite{collantes2019}.
+\textit{Identification of poles and zeros.} Rational fitting of frequency responses goes back to Levy~\cite{levy1959} and Sanathanan and Koerner~\cite{sanathanan1963}; vector fitting~\cite{gustavsen1999,grivet2006} is the modern standard. Pole-zero identification from a frequency response, by least squares, maximum likelihood or vector fitting, is reviewed for microwave circuits in~\cite{collantes2019}.
 
 \textit{SPICE automation.} The \texttt{spicelib} package~\cite{spicelib} edits LTspice schematics, runs simulations in parallel and provides Monte Carlo and worst-case toolkits that start the simulator for each sample.
 
@@ -258,6 +258,9 @@ A schematic, an exact symbolic model, an independent fit and a vectorised Monte 
 
 \section*{Software Availability}
 The software is released under the MIT license at \url{https://github.com/erikallits/ltspice-monte-carlo-automation} (version 0.9.0).
+
+\section*{Acknowledgment}
+Portions of the software and of this manuscript were developed with the assistance of a large language model (Claude, Anthropic). The authors are responsible for the content.
 
 \bibliographystyle{IEEEtran}
 \bibliography{references}
