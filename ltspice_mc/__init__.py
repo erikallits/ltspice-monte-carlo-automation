@@ -96,6 +96,8 @@ from .stability import (
     make_fitted_extractor,
     set_ac_analysis,
     stability_margin,
+    set_resolved_band,
+    get_resolved_band,
     transfer_function_to_latex,
 )
 from .visualization import (
@@ -142,6 +144,7 @@ __all__ = [
     "auto_fit_transfer_function", "make_fitted_extractor", "check_frequency_sweep", "set_ac_analysis",
     "is_hurwitz_stable", "kharitonov_polynomials", "check_kharitonov_stability",
     "check_all_runs_stable", "build_stability_analysis", "stability_margin",
+    "set_resolved_band", "get_resolved_band",
     "transfer_function_to_latex",
     # schematic -> analytical H(s) (symbolic MNA) and analytical-vs-empirical comparison
     "parse_schematic", "derive_transfer_function", "reference_ac_response",

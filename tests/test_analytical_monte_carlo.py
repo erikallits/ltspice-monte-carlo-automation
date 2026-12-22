@@ -192,3 +192,51 @@ def test_run_script_cli_switches():
     mod = _load_run_script("run_my_circuit_cli_under_test")
     args = mod._parse_cli(["c.asc", "--out", "V(o)", "--in", "none", "--no-temp", "--samples", "7"])
     assert (args.circuit, args.out_signal, args.in_signal, args.no_temp, args.samples) == ("c.asc", "V(o)", "none", True, 7)
+
+
+# ---------------------------------------------------------------------------
+# Resolved-band stability: a fitted root far above the sweep must not decide the verdict
+# ---------------------------------------------------------------------------
+
+def _poly(*roots):
+    return np.real(np.poly(np.array(roots, dtype=complex)))
+
+
+def test_resolved_band_ignores_far_rhp_root():
+    from ltspice_mc import (check_all_runs_stable, get_resolved_band, set_resolved_band,
+                            stability_margin)
+    den = _poly(-222 + 9928j, -222 - 9928j, -1.6e5 + 2.8e5j, -1.6e5 - 2.8e5j, 3.1e5)
+    stack = np.array([den])
+    try:
+        set_resolved_band(None)
+        assert get_resolved_band() is None
+        assert not check_all_runs_stable(stack)[0]
+        assert stability_margin(stack)[0] == pytest.approx(3.1e5, rel=1e-6)
+        set_resolved_band(1e4)                     # 1e4 Hz = 6.28e4 rad/s
+        assert get_resolved_band() == pytest.approx(2 * np.pi * 1e4)
+        assert check_all_runs_stable(stack)[0]
+        assert stability_margin(stack)[0] == pytest.approx(-222, rel=1e-6)
+        assert stability_margin(stack, band_rad_s=1e7)[0] == pytest.approx(3.1e5, rel=1e-6)
+    finally:
+        set_resolved_band(None)
+
+
+def test_resolved_band_still_catches_in_band_instability():
+    from ltspice_mc import check_all_runs_stable, set_resolved_band
+    stack = np.array([_poly(+50 + 9000j, +50 - 9000j, -2e6)])
+    try:
+        set_resolved_band(1e4)
+        assert not check_all_runs_stable(stack)[0]
+    finally:
+        set_resolved_band(None)
+
+
+def test_candidate_summary_flags_rhp_pole():
+    from ltspice_mc import auto_fit_transfer_function
+    f = np.logspace(0, 4, 401)
+    s = 2j * np.pi * f
+    h = 1e8 / (s ** 2 + 450 * s + 1e8)
+    r = auto_fit_transfer_function(f, h, max_order=3)
+    text = r.summary()
+    assert "max Re(pole)=" in text
+    assert r.max_condition_number == 1e10

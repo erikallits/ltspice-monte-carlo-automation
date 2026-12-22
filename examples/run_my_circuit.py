@@ -41,7 +41,7 @@ from ltspice_mc import (
     MonteCarloEngine, OpAmpModel, Uniform, analytical_monte_carlo, auto_fit_transfer_function,
     compare_margin_distributions, analytical_at_samples, compare_per_sample,
     compare_analytical_vs_empirical, derive_transfer_function, interactive_parameterize,
-    make_fitted_extractor, parse_schematic, set_ac_analysis, transfer_function_to_latex,
+    make_fitted_extractor, parse_schematic, set_ac_analysis, set_resolved_band, transfer_function_to_latex,
 )
 from ltspice_mc.visualization import (
     plot_analytical_monte_carlo, plot_analytical_vs_empirical, plot_order_selection, plot_splane_stability,
@@ -102,9 +102,14 @@ ANALYTICAL_OPAMP = "ideal"           # "ideal" (A -> infinity) or e.g. OpAmpMode
                                       # The real op-amp macromodel (e.g. LM741) has extra internal
                                       # poles/zeros, so expect the empirical order to be >= analytical
                                       # unless the sweep stops well below them.
+STABILITY_RESOLVED_BAND_ONLY = True   # judge stability from fitted roots inside the swept band only. A root far
+                                      # above the sweep top is not resolved by the data (it only soaks up small
+                                      # op-amp macromodel error), so it must not decide stable/unstable.
+MAX_CONDITION_NUMBER = 1e10          # order-selection gate on the fit's condition number (see stability.py)
 LTSPICE_SYMBOL_DIRS = []             # extra folders holding the .asy symbol files (op-amp pin layout);
                                       # the standard LTspice lib/sym folders are searched automatically.
 
+NOMINAL_ONLY = False                 # stop after the nominal fit and the analytical comparison (seconds)
 RUN_MONTE_CARLO = True
 N_MC_SAMPLES = 500                   # LTspice Monte Carlo: ~0.4 s per sample (LTspice start-up cost), so keep it modest
 
@@ -342,16 +347,30 @@ def _parse_cli(argv):
     ap.add_argument("--in", dest="in_signal", help="input signal, e.g. V(vin), or 'none'")
     ap.add_argument("--no-temp", action="store_true", help="leave temperature out of the Monte Carlo")
     ap.add_argument("--samples", type=int, help="number of LTspice Monte Carlo samples")
+    ap.add_argument("--opamp", choices=("ideal", "finite"), help="analytical op-amp: ideal, or single-pole A0=2e5, GBW=1 MHz")
+    ap.add_argument("--nominal-only", action="store_true", help="stop after the nominal fit + analytical comparison")
+    ap.add_argument("--max-cond", type=float, help="condition-number gate for the order selection (default 1e10)")
+    ap.add_argument("--all-roots", action="store_true", help="count every fitted root in the stability checks")
     return ap.parse_args(argv)
 
 
 def main(argv=None):
     global CIRCUIT_PATH, OUT_SIGNAL, IN_SIGNAL, TEMP_RANGE_C, N_MC_SAMPLES
+    global ANALYTICAL_OPAMP, NOMINAL_ONLY, MAX_CONDITION_NUMBER, STABILITY_RESOLVED_BAND_ONLY
     args = _parse_cli(sys.argv[1:] if argv is None else argv)
     if args.no_temp:
         TEMP_RANGE_C = None
     if args.samples:
         N_MC_SAMPLES = args.samples
+    if args.opamp == "finite":
+        ANALYTICAL_OPAMP = OpAmpModel(a0=2e5, gbw_hz=1e6)
+    elif args.opamp == "ideal":
+        ANALYTICAL_OPAMP = "ideal"
+    NOMINAL_ONLY = args.nominal_only or NOMINAL_ONLY
+    if args.max_cond:
+        MAX_CONDITION_NUMBER = args.max_cond
+    if args.all_roots:
+        STABILITY_RESOLVED_BAND_ONLY = False
     CIRCUIT_PATH = choose_circuit(args.circuit)
     if args.out_signal or args.in_signal:
         if args.out_signal:
@@ -416,8 +435,14 @@ def main(argv=None):
           f"(rough estimate: Monte Carlo ~{N_MC_SAMPLES * t_nominal / PARALLEL_SIMS / 60:.1f} min)")
     order_result = auto_fit_transfer_function(
         nominal_freq, nominal_h, max_order=MAX_ORDER, criterion=ORDER_CRITERION,
+        max_condition_number=MAX_CONDITION_NUMBER,
     )
     print(order_result.summary())
+    if STABILITY_RESOLVED_BAND_ONLY:
+        set_resolved_band(float(np.max(nominal_freq)))
+        n_out = int(np.sum(np.abs(order_result.best.poles) > 2 * np.pi * float(np.max(nominal_freq))))
+        print(f"  Stability is judged from the fitted poles inside the sweep (<= {float(np.max(nominal_freq)):g} Hz); "
+              f"{n_out} of the {len(order_result.best.poles)} fitted poles lie above it and are not counted.")
     print()
 
     plot_order_selection(order_result, save_path=OUTPUT_DIR / "order_selection.png")
@@ -445,6 +470,10 @@ def main(argv=None):
         # Parse the parameterized copy: same topology/geometry as your schematic, but every
         # selected component now carries its {name} and .param value.
         run_analytical_comparison(result.output_path, result.distributions, nominal_freq, nominal_h, order_result)
+
+    if NOMINAL_ONLY:
+        print("Stopping after the nominal run (--nominal-only).")
+        return
 
     extract_den = make_fitted_extractor(
         OUT_SIGNAL, IN_SIGNAL, order_result.best.num_order, order_result.best.den_order,

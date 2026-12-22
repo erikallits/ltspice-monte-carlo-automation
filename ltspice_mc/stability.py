@@ -530,6 +530,15 @@ class OrderCandidate:
     bic: float
     condition_number: float     # of the least-squares system; large values flag a numerically marginal fit
 
+    @property
+    def poles(self) -> np.ndarray:
+        return np.roots(np.asarray(self.den_coeffs, dtype=float))
+
+    @property
+    def max_pole_real(self) -> float:
+        p = self.poles
+        return float(np.max(p.real)) if len(p) else float("-inf")
+
 
 @dataclass
 class AutoFitResult:
@@ -537,6 +546,7 @@ class AutoFitResult:
     candidates: List[OrderCandidate]
     criterion: str  # "aic" | "bic"
     sweep_quality: Optional[FrequencySweepQuality] = None
+    max_condition_number: float = 1e10   # the gate that was applied
 
     def summary(self) -> str:
         lines = []
@@ -565,14 +575,15 @@ class AutoFitResult:
             )
         lines.append("  Candidates tried (ranked by the criterion; 'rejected' = condition number above the gate, "
                      "so its raw score is not trustworthy):")
-        limit = 1e10  # the default gate of auto_fit_transfer_function
+        limit = self.max_condition_number
         for c in ranked[:8]:
             tag = "  <- SELECTED" if c is self.best else ""
             if c.condition_number > limit:
                 tag = "  [rejected: ill-conditioned]"
+            rhp = "  [has a right-half-plane pole]" if c.max_pole_real > 0 else ""
             lines.append(
                 f"    num={c.num_order} den={c.den_order}: RSS={c.rss:.4g} AIC={c.aic:.4g} BIC={c.bic:.4g} "
-                f"cond={c.condition_number:.2g}{tag}"
+                f"cond={c.condition_number:.2g}  max Re(pole)={c.max_pole_real:.4g}{rhp}{tag}"
             )
         return "\n".join(lines)
 
@@ -696,7 +707,8 @@ def auto_fit_transfer_function(
 
     sweep_quality = check_frequency_sweep(freq_hz)
     best = _select_best_candidate(candidates, criterion, max_condition_number)
-    return AutoFitResult(best=best, candidates=candidates, criterion=criterion, sweep_quality=sweep_quality)
+    return AutoFitResult(best=best, candidates=candidates, criterion=criterion, sweep_quality=sweep_quality,
+                         max_condition_number=max_condition_number)
 
 
 
@@ -785,18 +797,49 @@ def check_kharitonov_stability(coeff_bounds: Sequence[Tuple[float, float]]) -> K
     return KharitonovResult(coeff_bounds=list(coeff_bounds), polynomials=polynomials, stable=stable, roots=roots)
 
 
-def check_all_runs_stable(den_coeffs_stack: np.ndarray) -> np.ndarray:
+# A fit of AC data can only resolve dynamics inside the swept band. A fitted root far
+# above the top of the sweep is whatever the least-squares needs to absorb small model
+# error there (an op-amp macromodel's internal poles, say): the data neither confirm nor
+# exclude it, so a right-half-plane root out there is not evidence of instability.
+# set_resolved_band() makes stability_margin() / check_all_runs_stable() look at the roots
+# with |root| <= 2*pi*f_max only. It is off (all roots count) until it is set.
+_RESOLVED_BAND_RAD_S: Optional[float] = None
+
+
+def set_resolved_band(f_max_hz: Optional[float]) -> None:
+    """Count only fitted roots with |root| <= 2*pi*f_max_hz in the stability checks below
+    (None = count every root, the default)."""
+    global _RESOLVED_BAND_RAD_S
+    _RESOLVED_BAND_RAD_S = None if f_max_hz is None else 2.0 * math.pi * float(f_max_hz)
+
+
+def get_resolved_band() -> Optional[float]:
+    """The active band edge in rad/s, or None."""
+    return _RESOLVED_BAND_RAD_S
+
+
+def _resolved_roots(den_row: Sequence[float], band_rad_s: Optional[float]) -> np.ndarray:
+    roots = np.roots(np.asarray(den_row, dtype=float))
+    band = _RESOLVED_BAND_RAD_S if band_rad_s is None else band_rad_s
+    if band is None:
+        return roots
+    inside = roots[np.abs(roots) <= band]
+    return inside if len(inside) else roots      # nothing resolved -> fall back to every root
+
+
+def check_all_runs_stable(den_coeffs_stack: np.ndarray, band_rad_s: Optional[float] = None) -> np.ndarray:
     """
     Direct, non-conservative stability check: tests each ACTUALLY SIMULATED
     run's own D(s) individually (den_coeffs_stack: shape (n_runs, n_coeffs),
     highest power first). No independence assumption, no relaxation.
-    Returns a boolean array.
+    Returns a boolean array. Only roots inside the resolved band count when a band
+    is set (see set_resolved_band, or pass band_rad_s).
     """
     stack = np.asarray(den_coeffs_stack, dtype=float)
-    return np.array([is_hurwitz_stable(row) for row in stack])
+    return np.array([bool(np.all(_resolved_roots(row, band_rad_s).real < 0)) for row in stack])
 
 
-def stability_margin(den_coeffs_stack: np.ndarray) -> np.ndarray:
+def stability_margin(den_coeffs_stack: np.ndarray, band_rad_s: Optional[float] = None) -> np.ndarray:
     """
     max(Re(roots)) per row of den_coeffs_stack (shape (n_runs, n_coeffs),
     highest power first) -- negative means Hurwitz stable, with magnitude
@@ -804,10 +847,11 @@ def stability_margin(den_coeffs_stack: np.ndarray) -> np.ndarray:
     boundary); positive means unstable. The natural, circuit-agnostic
     scalar to histogram/plot per Monte Carlo sample or corner: unlike a
     domain-specific metric (bandwidth, gain, ...), this is always available
-    the moment you have D(s), regardless of topology.
+    the moment you have D(s), regardless of topology. Only roots inside the
+    resolved band count when a band is set (see set_resolved_band).
     """
     stack = np.asarray(den_coeffs_stack, dtype=float)
-    return np.array([float(np.max(np.roots(row).real)) for row in stack])
+    return np.array([float(np.max(_resolved_roots(row, band_rad_s).real)) for row in stack])
 
 
 # ---------------------------------------------------------------------------

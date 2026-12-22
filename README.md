@@ -317,6 +317,11 @@ python examples/run_my_circuit.py "C:\Users\you\Downloads\circuit.asc" --out V(v
 
 `--no-temp` leaves the temperature out of the Monte Carlo (the analytical model has no temperature, so use it for a
 like-for-like comparison with the analytical results); `--samples` sets the LTspice Monte Carlo size.
+`--opamp finite` compares against a single-pole op-amp (A0 = 2e5, GBW = 1 MHz) instead of an ideal one, which
+matters for high-Q circuits. `--nominal-only` stops after the nominal fit and the analytical comparison (seconds),
+useful to check the order selection before a long run. `--max-cond` changes the order-selection condition-number gate
+(default 1e10). By default stability is judged from fitted poles inside the swept band only, because the data cannot
+resolve a root far above the sweep; `--all-roots` counts every fitted root instead.
 
 `analytical_at_samples(tf, mc_results.parameters)` evaluates the same H(s) at the *exact* component values an LTspice run drew, and `compare_per_sample` reports the sample-by-sample margin difference -- `run_my_circuit.py` prints this automatically, which separates model differences from random-stream noise.
 
