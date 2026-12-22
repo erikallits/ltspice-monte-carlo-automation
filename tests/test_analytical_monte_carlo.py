@@ -240,3 +240,14 @@ def test_candidate_summary_flags_rhp_pole():
     text = r.summary()
     assert "max Re(pole)=" in text
     assert r.max_condition_number == 1e10
+
+
+def test_extra_fitted_root_above_sweep_is_not_an_in_band_discrepancy():
+    from ltspice_mc.schematic_analysis import _match_roots
+    w_hi = 2 * np.pi * 1e4
+    analytic = np.array([-222 + 9928j, -222 - 9928j, -2.1e6 + 0j])
+    empirical = np.array([-223 + 9924j, -223 - 9924j, -2.1e5 + 3.6e5j, -2.1e5 - 3.6e5j, 3.9e5 + 0j])
+    matches = _match_roots("pole", analytic, empirical, 2 * np.pi, w_hi)
+    extras = [m for m in matches if m.analytical is None]
+    assert len(extras) == 2 and not any(m.in_band for m in extras)
+    assert all(m.in_band for m in matches if m.analytical is not None and abs(m.analytical) < 1e5)

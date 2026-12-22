@@ -976,7 +976,8 @@ class RootMatch:
     analytical: Optional[complex]
     empirical: Optional[complex]
     rel_error: Optional[float]
-    in_band: bool                   # |root| within 10x the swept band's top edge
+    in_band: bool                   # analytical root within 10x the swept band's top edge; an extra fitted
+                                    # root with no analytical partner counts only up to 1x the edge
 
     def row(self) -> str:
         fmt = lambda z: "      --      " if z is None else f"{z.real:+.6g}{z.imag:+.6g}j"
@@ -1092,8 +1093,8 @@ def _match_roots(kind: str, analytic: np.ndarray, empirical: np.ndarray, w_lo: f
             out.append(RootMatch(kind, a, None, None, abs(a) <= 10 * w_hi))
     for j in range(len(empirical)):
         if j not in matched_e:
-            e = complex(empirical[j])           # an extra fitted root far above the sweep is not an in-band discrepancy
-            out.append(RootMatch(kind, None, e, None, abs(e) <= 10 * w_hi))
+            e = complex(empirical[j])           # an extra fitted root above the sweep is not resolved by the data, so not an in-band discrepancy
+            out.append(RootMatch(kind, None, e, None, abs(e) <= w_hi))
     return out
 
 
@@ -1133,6 +1134,11 @@ def compare_analytical_vs_empirical(
     a_zeros, a_poles = tf.zeros(values, opamp), tf.poles(values, opamp)
     e_zeros, e_poles = _roots(best.num_coeffs), _roots(best.den_coeffs)
     w_lo, w_hi = 2 * np.pi * float(freq.min()), 2 * np.pi * float(freq.max())
+    from .stability import get_resolved_band
+    band_on = get_resolved_band() is not None
+    e_margin_poles = e_poles[np.abs(e_poles) <= w_hi] if band_on else e_poles
+    if band_on and not len(e_margin_poles):
+        e_margin_poles = e_poles
 
     ha = tf.frequency_response(freq, values, opamp)
     he = np.polyval(best.num_coeffs, 1j * 2 * np.pi * freq) / np.polyval(best.den_coeffs, 1j * 2 * np.pi * freq)
@@ -1153,6 +1159,9 @@ def compare_analytical_vs_empirical(
             "dynamics. They are only weakly determined by data that stops well below them, so treat their exact "
             "values with caution; they do not count against the in-band agreement."
         )
+    if band_on and len(e_margin_poles) < len(e_poles):
+        notes.append(f"the empirical stability margin counts only the {len(e_margin_poles)} fitted pole(s) inside the sweep; "
+                     f"{len(e_poles) - len(e_margin_poles)} above it are not resolved by the data.")
     if tf.netlist.opamps and _opamp_model(opamp) is None:
         notes.append("ideal op-amp assumed analytically; pass opamp=OpAmpModel(a0, gbw_hz) to include its finite bandwidth.")
     for w in tf.netlist.warnings:
@@ -1166,7 +1175,7 @@ def compare_analytical_vs_empirical(
         pole_matches=_match_roots("pole", a_poles, e_poles, w_lo, w_hi),
         zero_matches=_match_roots("zero", a_zeros, e_zeros, w_lo, w_hi),
         analytical_margin=float(np.max(a_poles.real)) if len(a_poles) else float("-inf"),
-        empirical_margin=float(np.max(e_poles.real)) if len(e_poles) else float("-inf"),
+        empirical_margin=float(np.max(e_margin_poles.real)) if len(e_margin_poles) else float("-inf"),
         opamp_label=_opamp_label(_opamp_model(opamp)) if tf.netlist.opamps else "passive network (no op-amp)",
         sweep_hz=(float(freq.min()), float(freq.max())), n_points=len(freq),
         fit_vs_analytical_db=db(he, ha), fit_vs_analytical_deg=deg(he, ha),
