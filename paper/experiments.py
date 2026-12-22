@@ -51,6 +51,21 @@ LT_PER_SAMPLE = {"mean": -0.03299, "std": 0.1396, "max_abs": 1.493, "rel_median_
                  "rel_p95_pct": 0.0467, "rel_max_pct": 0.3802, "corr": 0.999785}
 LT_SAMPLES = 500
 
+# ---- Sallen-Key low-pass through LTspice (examples/circuits/sallen_key_highQ.asc), measured by the authors ----
+# All six components Gaussian, 5 % (3-sigma), 500 samples, seed 42, no temperature, LM741 macromodel,
+# analytical comparison with a single-pole op-amp (A0 = 2e5, GBW = 1 MHz); .ac dec 100 1 10k (401 points).
+SK_ASC = REPO / "examples" / "circuits" / "sallen_key_highQ.asc"
+SK_ORDER = ["Rf", "Rg", "C2", "C1", "R2", "R1"]           # registration order = order of the .param lines printed by the run
+LT_SK = {
+    "n": 500, "stable": 380, "seconds": 248.5,
+    "pct": [-1000.6, -768.95, -473.85, -223.2, -14.217, 321.72, 473.05],
+    "per_sample": {"mean": -0.2372, "std": 0.06429, "max_abs": 0.4545, "rel_median_pct": 0.0890,
+                   "rel_p95_pct": 1.0769, "rel_max_pct": 27.4911, "corr": 1.000000},
+    "fit": {"num": 3, "den": 3, "cond": 1.96e10, "rss": 6.903e-14, "re": -222.682, "im": 9927.97,
+            "db": 0.0194, "deg": 0.475, "rel_err_inband": 7.99e-5, "n_poles_out_of_band": 1,
+            "pole3": -2.38192e6, "gate_default": 1e10, "gate_used": 1e11},
+}
+
 # ---- house style (IEEE single column = 3.5 in, double = 7.16 in) ----------------------------
 BLUE, ORANGE, GREY, RED = "#0072B2", "#D55E00", "#6B6B6B", "#CC3311"
 plt.rcParams.update({
@@ -242,6 +257,43 @@ def main():
     phat = cum[Ngrid - 1] / Ngrid
     cil = np.array([wilson(int(c), int(n))[0] for c, n in zip(cum[Ngrid - 1], Ngrid)])
     ciu = np.array([wilson(int(c), int(n))[1] for c, n in zip(cum[Ngrid - 1], Ngrid)])
+
+
+    # ---------------------------------------------------------------- E6 Sallen-Key through LTspice (5 %)
+    from ltspice_mc import OpAmpModel
+    op = OpAmpModel(a0=2e5, gbw_hz=1e6)
+    sk_asc = derive_transfer_function(SK_ASC, output="vout", source="Vin")
+    d5 = {"Rf": Tolerance(19.55e3, 5.0, kind="gaussian")}
+    for n in ("Rg", "R1", "R2"):
+        d5[n] = Tolerance(10e3, 5.0, kind="gaussian")
+    for n in ("C1", "C2"):
+        d5[n] = Tolerance(10e-9, 5.0, kind="gaussian")
+    big_f = analytical_monte_carlo(sk_asc, d5, n_samples=200_000, opamp=op, seed=42)
+    big_i = analytical_monte_carlo(sk_asc, d5, n_samples=200_000, seed=42)
+    rng6 = np.random.default_rng(42)
+    draws6 = {n: d5[n].sample(500, rng6) for n in SK_ORDER}
+    rep_f = analytical_at_samples(sk_asc, draws6, opamp=op)
+    rep_i = analytical_at_samples(sk_asc, draws6)
+    n_lt, k_lt = LT_SK["n"], LT_SK["n"] - LT_SK["stable"]
+    p_big = float((~big_f.stable_mask).mean())
+    lo6, hi6 = wilson(k_lt, n_lt)
+    poles_f = sk_asc.poles(opamp=op)
+    pc = np.array(PCT)
+    out["E6"] = {
+        "p_unstable_200k_finite": p_big, "p_unstable_200k_ideal": float((~big_i.stable_mask).mean()),
+        "n_stable_200k_finite": int(big_f.stable_mask.sum()),
+        "percentiles": PCT, "analytical_200k": np.percentile(big_f.margin, pc).tolist(),
+        "replay_finite": np.percentile(rep_f.margin, pc).tolist(), "ltspice": LT_SK["pct"],
+        "diff_ltspice_minus_replay": (np.array(LT_SK["pct"]) - np.percentile(rep_f.margin, pc)).tolist(),
+        "replay_stable_finite": int((rep_f.margin < 0).sum()), "replay_stable_ideal": int((rep_i.margin < 0).sum()),
+        "ltspice_stable": LT_SK["stable"], "ltspice_unstable": k_lt, "ltspice_p_unstable": k_lt / n_lt,
+        "ltspice_ci95": [lo6, hi6],
+        "z_vs_200k": float((k_lt / n_lt - p_big) / np.sqrt(p_big * (1 - p_big) / n_lt)),
+        "analytic_poles_finite": [[p.real, p.imag] for p in sorted(poles_f, key=lambda z: (z.real, z.imag))],
+        "ltspice_seconds": LT_SK["seconds"], "per_sample": LT_SK["per_sample"], "fit": LT_SK["fit"],
+        "max_abs_diff_pct": float(np.max(np.abs(100 * (np.array(LT_SK["pct"]) - np.percentile(rep_f.margin, pc))
+                                                / np.abs(np.percentile(rep_f.margin, pc))))),
+    }
 
     # ---------------------------------------------------------------- figures
     figure_ltspice_vs_analytical(ref_pct, lt, sd, ex_pct)

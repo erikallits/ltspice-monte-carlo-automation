@@ -105,5 +105,34 @@ out += [mac("SKn", "\\ensuremath{" + sci(E4["n_samples"], 1) + "}"), mac("SKsec"
         mac("SKkhC", m(kk['K3'], '+.1f')), mac("SKkhD", m(kk['K4'], '+.1f')),
         mac("SKformula", f"\\ensuremath{{{sci(d['E4_formula_check_max_rel_dev'], 1)}}}"),
         mac("SKpoleRe", m(d['E4_nominal_poles'][0][0], '.0f')), mac("SKpoleIm", f"{abs(d['E4_nominal_poles'][0][1]):.0f}")]
+# --- E6 (Sallen-Key through LTspice, 5 %)
+E6 = d["E6"]
+rows = ""
+for p_, a2, rp, lt, df in zip(E6["percentiles"], E6["analytical_200k"], E6["replay_finite"], E6["ltspice"],
+                              E6["diff_ltspice_minus_replay"]):
+    rows += f"{p_} & {m(a2, '.1f')} & {m(rp, '.1f')} & {m(lt, '.1f')} & {m(df, '+.2f')} \\\\\n"
+out.append(mac("SKPctRows", rows))
+ps, ft = E6["per_sample"], E6["fit"]
+out += [mac("SKbigP", f"{100 * E6['p_unstable_200k_finite']:.1f}"),
+        mac("SKbigPideal", f"{100 * E6['p_unstable_200k_ideal']:.1f}"),
+        mac("SKbigStable", f"{100 * (1 - E6['p_unstable_200k_finite']):.1f}"),
+        mac("SKLTn", str(E6["ltspice_stable"] + E6["ltspice_unstable"])),
+        mac("SKLTstable", str(E6["ltspice_stable"])), mac("SKLTunst", str(E6["ltspice_unstable"])),
+        mac("SKLTp", f"{100 * E6['ltspice_p_unstable']:.1f}"),
+        mac("SKLTciLo", f"{100 * E6['ltspice_ci95'][0]:.1f}"), mac("SKLTciHi", f"{100 * E6['ltspice_ci95'][1]:.1f}"),
+        mac("SKLTz", f"{abs(E6['z_vs_200k']):.1f}"),
+        mac("SKRepStable", str(E6["replay_stable_finite"])), mac("SKRepStableIdeal", str(E6["replay_stable_ideal"])),
+        mac("SKLTsec", f"{E6['ltspice_seconds']:.1f}"), mac("SKLTperSample", f"{E6['ltspice_seconds'] / 500:.2f}"),
+        mac("SKMaxAbsPct", f"{max(abs(x) for x in E6['diff_ltspice_minus_replay']):.2f}"),
+        mac("SKPSmean", m(ps["mean"], ".2f")), mac("SKPSstd", f"{ps['std']:.3f}"), mac("SKPSmax", f"{ps['max_abs']:.2f}"),
+        mac("SKPSrelmed", f"{ps['rel_median_pct']:.3f}"), mac("SKPSrelpnf", f"{ps['rel_p95_pct']:.2f}"),
+        mac("SKPSrelmax", f"{ps['rel_max_pct']:.0f}"),
+        mac("SKPSmaxMargin", f"{ps['max_abs'] / (ps['rel_max_pct'] / 100):.1f}"),
+        mac("SKPSmaxCorr", f"{ps['corr']:.6f}"),
+        mac("SKanaRe", m(E6["analytic_poles_finite"][1][0], ".3f")), mac("SKanaIm", f"{abs(E6['analytic_poles_finite'][1][1]):.2f}"),
+        mac("SKfitRe", m(ft["re"], ".3f")), mac("SKfitIm", f"{ft['im']:.2f}"),
+        mac("SKfitErr", f"\\ensuremath{{{sci(ft['rel_err_inband'], 2)}}}"),
+        mac("SKfitDb", f"{ft['db']:.3f}"), mac("SKfitDeg", f"{ft['deg']:.2f}"),
+        mac("SKfitCond", f"\\ensuremath{{{sci(ft['cond'], 2)}}}")]
 (HERE / "numbers.tex").write_text("".join(out))
 print("wrote", HERE / "numbers.tex")
