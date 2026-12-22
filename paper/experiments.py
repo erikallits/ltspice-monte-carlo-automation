@@ -14,9 +14,9 @@ What is computed here
   E5  Kharitonov box vs. the Monte Carlo cloud for the notch
 
 LTspice reference values (measured, not computed here)
-  Notch filter, R = 10 kOhm, C = 100 nF, Gaussian tolerances (R: 5 %, C1: 5 %, C2: 6 %, 3-sigma),
+  Notch filter, R = 10 kOhm, C = 100 nF, Gaussian tolerances (all seven parts 5 %, 3-sigma),
   500 samples, LTspice with the LM741 macromodel, 8 parallel simulations, .ac dec 100 1 10k (401 points):
-  wall time 293.8 s and 201.5 s in two runs; percentiles of max Re(pole) given in LT_PCT below.
+  wall time 293.8 s, 201.5 s and 197.2 s in three runs (Intel i7-12700H, LTspice x64 26.0.1); percentiles of max Re(pole) of the last run given in LT_PCT below.
 """
 from __future__ import annotations
 
@@ -44,8 +44,11 @@ NOTCH = REPO / "tests" / "data" / "notch_opamp.asc"
 
 # ---- measured with LTspice on the authors' machine (see module docstring) -------------------
 PCT = [1, 5, 25, 50, 75, 95, 99]
-LT_PCT = [-399.47, -395.27, -387.79, -383.35, -377.98, -370.39, -365.73]
-LT_TIMES_S = [293.8, 201.5]            # 500 samples each, 8 parallel LTspice processes
+LT_PCT = [-397.73, -394.26, -387.59, -383.37, -378.57, -371.55, -367.21]
+LT_TIMES_S = [293.8, 201.5, 197.2]     # 500 samples each, 8 parallel LTspice processes (i7-12700H)
+# per-sample comparison printed by the authors' run (LTspice minus analytical on the same 500 component draws)
+LT_PER_SAMPLE = {"mean": -0.03299, "std": 0.1396, "max_abs": 1.493, "rel_median_pct": 0.0002,
+                 "rel_p95_pct": 0.0467, "rel_max_pct": 0.3802, "corr": 0.999785}
 LT_SAMPLES = 500
 
 # ---- house style (IEEE single column = 3.5 in, double = 7.16 in) ----------------------------
@@ -58,7 +61,7 @@ plt.rcParams.update({
 })
 
 
-def notch_dists(c2_pct=6.0):
+def notch_dists(c2_pct=5.0):
     d = {f"R{i}": Tolerance(10e3, 5.0, kind="gaussian") for i in range(1, 6)}
     d["C1"] = Tolerance(100e-9, 5.0, kind="gaussian")
     d["C2"] = Tolerance(100e-9, c2_pct, kind="gaussian")
@@ -141,21 +144,28 @@ def main():
     z = (lt - ref_pct) / sd
     p_med = float(np.mean(np.abs(reps[3] - ref_pct[3]) >= abs(lt[3] - ref_pct[3])))
     out["E3"] = {
-        "percentiles": PCT, "analytical_200k": ref_pct.tolist(), "ltspice_500": LT_PCT,
+        "percentiles": PCT, "analytical_200k": ref_pct.tolist(), "ltspice_500": LT_PCT, "ltspice_per_sample": LT_PER_SAMPLE,
         "se_of_500_sample_percentile": sd.tolist(), "z": z.tolist(), "p_two_sided_median": p_med,
         "stable_fraction": ref.stable_fraction, "margin_min": float(ref.margin.min()),
         "margin_max": float(ref.margin.max()),
         "nominal_poles": sorted(ref.nominal_poles.real.tolist()),
         "zero_imag_5_50_95": np.percentile(np.abs(ref.zeros[:, 0].imag), [5, 50, 95]).tolist(),
     }
-    # like-for-like: the analytical model on the exact 500 component draws of the LTspice run
-    # (seed 42, parameters drawn in the order R1..R5, C1, C2 by MonteCarloEngine.run)
+    # like-for-like: the analytical model on the exact 500 component draws of the LTspice run.
+    # MonteCarloEngine.run draws each parameter in the order they were added (seed 42, 500 values each);
+    # run_my_circuit.py adds them in the order of result.distributions, which for an .asc schematic is the
+    # order of the components in the file: C2, C1, R5, R4, R3, R2, R1 (the order of the ".param" lines it prints).
+    ORDER = ["C2", "C1", "R5", "R4", "R3", "R2", "R1"]
     rng42 = np.random.default_rng(42)
-    draws = {n: dists[n].sample(500, rng42) for n in ["R1", "R2", "R3", "R4", "R5", "C1", "C2"]}
+    draws = {n: dists[n].sample(500, rng42) for n in ORDER}
     ex = analytical_at_samples(tf, draws)
     ex_pct = np.percentile(ex.margin, PCT)
+    sig = {n: dists[n].nominal * dists[n].tolerance_pct / 100.0 / 3.0 for n in ORDER}
+    zmean = {n: float((draws[n].mean() - dists[n].nominal) / (sig[n] / np.sqrt(500))) for n in ORDER}
     out["E3_exact_draws"] = {"analytical": ex_pct.tolist(), "diff_ltspice_minus_analytical": (lt - ex_pct).tolist(),
-                             "relative_diff_pct": (100 * (lt - ex_pct) / np.abs(ex_pct)).tolist()}
+                             "relative_diff_pct": (100 * (lt - ex_pct) / np.abs(ex_pct)).tolist(),
+                             "order": ORDER, "median_margin_same_draws": float(np.median(ex.margin)),
+                             "draw_mean_z": zmean}
     # convergence of the sample median with N (slope should be -1/2)
     conv = {}
     for N in (500, 5_000, 50_000):

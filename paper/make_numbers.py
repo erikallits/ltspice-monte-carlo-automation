@@ -37,7 +37,7 @@ for n, t, r in zip(T["N"], T["seconds"], T["samples_per_s"]):
     rows += f"\\ensuremath{{10^{{{len(str(n)) - 1}}}}} & {t:.3g} & {r / 1e3:.0f} \\\\\n"
 out.append(mac("ThroughputRows", rows))
 per_sample_us = 1e6 * T["seconds"][-1] / T["N"][-1]
-lt_lo, lt_hi = sorted(d["E2_ltspice_s_per_sample"])
+_lt = sorted(d["E2_ltspice_s_per_sample"]); lt_lo, lt_hi = _lt[0], _lt[-1]
 out += [mac("PerSampleUs", f"{per_sample_us:.2f}"),
         mac("RateMax", f"{T['samples_per_s'][-1] / 1e6:.2f}"),
         mac("LTlo", f"{lt_lo:.2f}"), mac("LThi", f"{lt_hi:.2f}"),
@@ -62,6 +62,15 @@ out += [mac("MedDiffRef", m(E3['ltspice_500'][i50] - E3['analytical_200k'][i50],
         mac("MedRelExact", f"{abs(EX['relative_diff_pct'][i50]):.2f}"),
         mac("MaxAbsDiffExact", f"{max(abs(x) for x in EX['diff_ltspice_minus_analytical']):.2f}"),
         mac("MaxRelExact", f"{max(abs(x) for x in EX['relative_diff_pct']):.2f}"),
+        mac("PSmean", m(E3['ltspice_per_sample']['mean'], '.3f')),
+        mac("PSstd", f"{E3['ltspice_per_sample']['std']:.3f}"),
+        mac("PSmax", f"{E3['ltspice_per_sample']['max_abs']:.2f}"),
+        mac("PSrelmed", f"{E3['ltspice_per_sample']['rel_median_pct']:.4f}"),
+        mac("PSrelpnf", f"{E3['ltspice_per_sample']['rel_p95_pct']:.3f}"),
+        mac("PSrelmax", f"{E3['ltspice_per_sample']['rel_max_pct']:.2f}"),
+        mac("PScorr", f"{E3['ltspice_per_sample']['corr']:.4f}"),
+        mac("RfourZ", m(EX['draw_mean_z']['R4'], '.1f')),
+        mac("MaxZmean", f"{max(abs(v) for k, v in EX['draw_mean_z'].items() if k != 'R4'):.1f}"),
         mac("StableFrac", f"{100 * E3['stable_fraction']:.0f}"),
         mac("MarginMin", m(E3['margin_min'], '.1f')), mac("MarginMax", m(E3['margin_max'], '.1f')),
         mac("ZeroLo", f"{E3['zero_imag_5_50_95'][0]:.0f}"), mac("ZeroHi", f"{E3['zero_imag_5_50_95'][2]:.0f}")]

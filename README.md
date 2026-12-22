@@ -291,6 +291,16 @@ plot_analytical_monte_carlo(res, save_path="results/analytical_monte_carlo.png")
 `run_my_circuit.py` runs it automatically (`RUN_FAST_ANALYTICAL_MC`, `N_FAST_MC_SAMPLES`). The complete theory
 and a function-by-function description of the code are in `docs/ltspice_mc_documentation.docx`.
 
+### Example circuits
+
+`examples/circuits/sallen_key_highQ.asc` is a high-Q Sallen-Key low-pass (R = 10 k, C = 10 nF, gain K = 2.955, LM741) whose
+damping term changes sign for part of the tolerance range. With 5 % Gaussian tolerances the analytical model predicts about
+26 % unstable samples, so a 500-sample LTspice run sees ~130 of them:
+
+```
+python examples/run_my_circuit.py examples/circuits/sallen_key_highQ.asc --out V(vout) --in V(vin) --no-temp
+```
+
 ### Running `run_my_circuit.py` on your own circuit
 
 ```

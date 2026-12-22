@@ -365,3 +365,17 @@ def test_corner_sweep_two_points_gives_min_and_max():
     assert two == pytest.approx([950.0, 1050.0])
     assert 2 ** 8 <= mod.MAX_CORNER_RUNS < 3 ** 8                     # 7 parts + temperature: 256 runs allowed, 6561 not
     assert 1 <= mod.PARALLEL_SIMS <= 8
+
+
+def test_example_sallen_key_schematic_matches_textbook_poles():
+    """examples/circuits/sallen_key_highQ.asc parses to the intended topology and its nominal poles
+    are the high-Q pair used in the paper (-225 +/- j9997.5 rad/s)."""
+    import numpy as np
+    from ltspice_mc import derive_transfer_function
+
+    asc = Path(__file__).parent.parent / "examples" / "circuits" / "sallen_key_highQ.asc"
+    tf = derive_transfer_function(asc, "vout", input_node="vin")
+    assert tf.netlist.dangling_pins == 0
+    values = dict(R1=1e4, R2=1e4, Rg=1e4, Rf=19.55e3, C1=1e-8, C2=1e-8)
+    poles = np.sort_complex(tf.poles(values))
+    assert np.allclose(poles, [-225 - 9997.47j, -225 + 9997.47j], atol=0.05)
