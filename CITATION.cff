@@ -6,10 +6,10 @@ date-released: 2026-12-17
 license: MIT
 repository-code: "https://github.com/erikallits/ltspice-monte-carlo-automation"
 authors:
+  - family-names: Kallitsounaki
+    given-names: Eirini
+    affiliation: "School of Electrical and Computer Engineering, National Technical University of Athens"
   - family-names: Sotiriadis
     given-names: Paul P.
     affiliation: "School of Electrical and Computer Engineering, National Technical University of Athens"
     email: pps@ieee.org
-  - family-names: Kallitsounaki
-    given-names: Eirini
-    affiliation: "School of Electrical and Computer Engineering, National Technical University of Athens"

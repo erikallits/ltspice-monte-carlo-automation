@@ -291,6 +291,23 @@ plot_analytical_monte_carlo(res, save_path="results/analytical_monte_carlo.png")
 `run_my_circuit.py` runs it automatically (`RUN_FAST_ANALYTICAL_MC`, `N_FAST_MC_SAMPLES`). The complete theory
 and a function-by-function description of the code are in `docs/ltspice_mc_documentation.docx`.
 
+### Running `run_my_circuit.py` on your own circuit
+
+```
+python examples/run_my_circuit.py
+```
+
+The script asks which `.asc` file to analyse (type the path or drag the file into the window), shows the nodes it
+found, and asks which node is the output and which the input (Enter accepts the shown default). Everything can also
+be given on the command line:
+
+```
+python examples/run_my_circuit.py "C:\Users\you\Downloads\circuit.asc" --out V(vout) --in V(vin) --no-temp --samples 200
+```
+
+`--no-temp` leaves the temperature out of the Monte Carlo (the analytical model has no temperature, so use it for a
+like-for-like comparison with the analytical results); `--samples` sets the LTspice Monte Carlo size.
+
 `analytical_at_samples(tf, mc_results.parameters)` evaluates the same H(s) at the *exact* component values an LTspice run drew, and `compare_per_sample` reports the sample-by-sample margin difference -- `run_my_circuit.py` prints this automatically, which separates model differences from random-stream noise.
 
 ## Module map

@@ -152,3 +152,43 @@ def test_run_script_per_sample_crosscheck(tmp_path, monkeypatch, capsys, tf):
     mod.run_fast_analytical_mc(NOTCH, _dists(), stack, ref.parameters)
     out = capsys.readouterr().out
     assert "Per-sample comparison" in out and "[analytical Monte Carlo" in out
+
+
+def _load_run_script(name):
+    import importlib.util
+    script = Path(__file__).parent.parent / "examples" / "run_my_circuit.py"
+    spec = importlib.util.spec_from_file_location(name, script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_run_script_asks_for_the_circuit(tmp_path, monkeypatch):
+    import builtins
+    import sys
+    mod = _load_run_script("run_my_circuit_prompt_under_test")
+    asc = tmp_path / "mine.asc"
+    asc.write_text("Version 4\n")
+    answers = iter(['"%s"' % asc])
+    monkeypatch.setattr(sys, "stdin", type("TTY", (), {"isatty": lambda self: True})())
+    monkeypatch.setattr(builtins, "input", lambda prompt="": next(answers))
+    assert mod.choose_circuit(None) == asc          # quotes from drag-and-drop are stripped
+    assert mod.choose_circuit(str(asc)) == asc      # a command-line path skips the question
+
+
+def test_run_script_reprompts_on_missing_file(tmp_path, monkeypatch):
+    import builtins
+    import sys
+    mod = _load_run_script("run_my_circuit_reprompt_under_test")
+    asc = tmp_path / "ok.asc"
+    asc.write_text("Version 4\n")
+    answers = iter([str(tmp_path / "nope.asc"), str(asc)])
+    monkeypatch.setattr(sys, "stdin", type("TTY", (), {"isatty": lambda self: True})())
+    monkeypatch.setattr(builtins, "input", lambda prompt="": next(answers))
+    assert mod.choose_circuit(None) == asc
+
+
+def test_run_script_cli_switches():
+    mod = _load_run_script("run_my_circuit_cli_under_test")
+    args = mod._parse_cli(["c.asc", "--out", "V(o)", "--in", "none", "--no-temp", "--samples", "7"])
+    assert (args.circuit, args.out_signal, args.in_signal, args.no_temp, args.samples) == ("c.asc", "V(o)", "none", True, 7)

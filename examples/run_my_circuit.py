@@ -54,12 +54,15 @@ from ltspice_mc.visualization import (
 # CONFIG -- edit this block for your circuit; nothing below should need it.
 # =============================================================================
 
-# Which circuit to analyse. Easiest: pass it on the command line, e.g.
-#     python examples/run_my_circuit.py "C:\Users\erika\Downloads\circuit.asc"
-# Without an argument, the file named below is used -- relative to the folder you RUN the
-# script from (in this repo that is the small RC example circuit.asc, NOT your own circuit).
-CIRCUIT_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("circuit.asc")
+# Which circuit to analyse. The script ASKS you for it when it starts (type or drag the .asc file
+# into the window). You can also pass it directly, with optional switches:
+#     python examples/run_my_circuit.py "C:\\Users\\erika\\Downloads\\circuit.asc"
+#     python examples/run_my_circuit.py "my.asc" --out V(out) --in V(in) --no-temp --samples 200
+# (--no-temp leaves the temperature out; --samples sets the LTspice Monte Carlo size.)
+# The default below is only a last-resort fallback for non-interactive runs.
+CIRCUIT_PATH = Path("circuit.asc")
 
+# The names below are asked for interactively too (press Enter to accept the shown default).
 OUT_SIGNAL = "V(vout)"               # transfer-function output node
 IN_SIGNAL = "V(vin)"                 # input node; set to None to treat OUT_SIGNAL itself as H(s)
 
@@ -270,7 +273,93 @@ def run_fast_analytical_mc(schematic_path, distributions, ltspice_stack=None, lt
         print(f"[Note] Fast analytical Monte Carlo could not be completed: {type(exc).__name__}: {exc}\n")
 
 
-def main():
+def _ask(prompt, default=""):
+    """input() with a default; returns the default when there is no console (non-interactive runs)."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return default
+    try:
+        answer = input(prompt).strip()
+    except EOFError:
+        return default
+    return answer or default
+
+
+def choose_circuit(cli_path=None):
+    """Return the schematic to analyse: the command-line path if given, else ask the user."""
+    if cli_path:
+        return Path(cli_path)
+    here = sorted(Path.cwd().glob("*.asc"))
+    print("Which circuit do you want to analyse?")
+    if here:
+        print("  .asc files in this folder: " + ", ".join(f.name for f in here))
+    default = str(CIRCUIT_PATH) if CIRCUIT_PATH.exists() else ""
+    while True:
+        raw = _ask("Path to your .asc file (type or drag it here)"
+                   + (f" [Enter = {default}]" if default else "") + ": ", default)
+        raw = raw.strip().strip('"').strip("'")
+        if not raw:
+            print("  Please give a path, e.g.  C:\\Users\\you\\Downloads\\circuit.asc")
+            if not sys.stdin or not sys.stdin.isatty():
+                return CIRCUIT_PATH
+            continue
+        path = Path(raw).expanduser()
+        if path.exists():
+            return path
+        print(f"  '{path}' does not exist, try again.")
+        if not sys.stdin or not sys.stdin.isatty():
+            return path
+
+
+def choose_signals(path):
+    """Show the nodes found in the schematic and ask which is the output and which the input."""
+    global OUT_SIGNAL, IN_SIGNAL
+    if Path(path).suffix.lower() != ".asc":
+        return
+    try:
+        net = parse_schematic(path, extra_symbol_dirs=LTSPICE_SYMBOL_DIRS)
+    except Exception:  # noqa: BLE001 - the preflight reports the details
+        return
+    named = [n for n in net.nodes if n != net.ground]
+    print("Nodes found in the schematic: " + ", ".join(named) if named else "No named nodes found.")
+    default_out = _node_of(OUT_SIGNAL)
+    if named and default_out not in named:
+        default_out = named[-1]
+    default_in = _node_of(IN_SIGNAL)
+    if default_in not in named:
+        default_in = next((n for n in named if n.lower() in ("vin", "in", "input")), "none")
+    out = _ask(f"Output node (the transfer function is measured here) [{default_out}]: ", default_out)
+    inp = _ask(f"Input node [{default_in}] (type 'none' if the output itself is H(s)): ", default_in)
+    OUT_SIGNAL = f"V({_node_of(out)})"
+    IN_SIGNAL = None if inp.lower() == "none" else f"V({_node_of(inp)})"
+    print(f"Using output {OUT_SIGNAL}, input {IN_SIGNAL}\n")
+
+
+def _parse_cli(argv):
+    import argparse
+    ap = argparse.ArgumentParser(description="Monte Carlo + stability analysis of an LTspice circuit.")
+    ap.add_argument("circuit", nargs="?", help="path to the .asc schematic (asked for if omitted)")
+    ap.add_argument("--out", dest="out_signal", help="output signal, e.g. V(vout)")
+    ap.add_argument("--in", dest="in_signal", help="input signal, e.g. V(vin), or 'none'")
+    ap.add_argument("--no-temp", action="store_true", help="leave temperature out of the Monte Carlo")
+    ap.add_argument("--samples", type=int, help="number of LTspice Monte Carlo samples")
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    global CIRCUIT_PATH, OUT_SIGNAL, IN_SIGNAL, TEMP_RANGE_C, N_MC_SAMPLES
+    args = _parse_cli(sys.argv[1:] if argv is None else argv)
+    if args.no_temp:
+        TEMP_RANGE_C = None
+    if args.samples:
+        N_MC_SAMPLES = args.samples
+    CIRCUIT_PATH = choose_circuit(args.circuit)
+    if args.out_signal or args.in_signal:
+        if args.out_signal:
+            OUT_SIGNAL = args.out_signal
+        if args.in_signal:
+            IN_SIGNAL = None if args.in_signal.lower() == "none" else args.in_signal
+    else:
+        choose_signals(CIRCUIT_PATH)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     print(f"Analysing: {CIRCUIT_PATH.resolve()}\n")
     preflight_schematic(CIRCUIT_PATH)
