@@ -282,6 +282,26 @@ def _ask_float(prompt: str, default: Optional[float], input_fn, print_fn, min_va
         return value
 
 
+def _ask_percent(prompt: str, default: float, input_fn, print_fn, max_value: float = 100.0) -> float:
+    """A tolerance in percent. Only a plain number (optionally followed by '%') is accepted: text after the
+    number is NOT read as a SPICE suffix, because '5 gaussian' would otherwise be read as 5 giga."""
+    while True:
+        raw = input_fn(prompt).strip()
+        if raw == "":
+            return float(default)
+        txt = raw[:-1].strip() if raw.endswith("%") else raw
+        try:
+            value = float(txt)
+        except ValueError:
+            print_fn(f"  Could not read '{raw}' as a percentage. Type just the number, e.g. 5 "
+                     "(the distribution is asked on the next line).")
+            continue
+        if value < 0 or value > max_value:
+            print_fn(f"  A tolerance must be between 0 and {max_value:g} %.")
+            continue
+        return value
+
+
 def _ask_choice(prompt: str, options: Sequence[str], default: str, input_fn, print_fn) -> str:
     while True:
         raw = input_fn(prompt).strip().lower()
@@ -324,9 +344,9 @@ def prompt_for_choices(
             nominal_prompt = f"  Nominal value [{c.raw_value}]: "
         nominal = _ask_float(nominal_prompt, default=c.nominal, input_fn=input_fn, print_fn=print_fn)
         default_tol = DEFAULT_TOLERANCE_PCT.get(c.kind, 5.0)
-        tolerance = _ask_float(
+        tolerance = _ask_percent(
             f"  Tolerance % [{default_tol:g}]: ", default=default_tol,
-            input_fn=input_fn, print_fn=print_fn, min_value=0.0,
+            input_fn=input_fn, print_fn=print_fn,
         )
         distribution = _ask_choice(
             "  Distribution [uniform/gaussian] (default: uniform): ",

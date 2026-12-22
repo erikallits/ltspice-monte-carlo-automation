@@ -251,3 +251,13 @@ def test_extra_fitted_root_above_sweep_is_not_an_in_band_discrepancy():
     extras = [m for m in matches if m.analytical is None]
     assert len(extras) == 2 and not any(m.in_band for m in extras)
     assert all(m.in_band for m in matches if m.analytical is not None and abs(m.analytical) < 1e5)
+
+
+def test_tolerance_prompt_does_not_read_text_as_si_suffix():
+    from ltspice_mc.netlist_parameterizer import _ask_percent
+    answers = iter(["5 gaussian", "5gaussian", "250", "-1", "5 %"])
+    out = []
+    v = _ask_percent("tol: ", 10.0, lambda p: next(answers), out.append)
+    assert v == 5.0
+    assert len(out) == 4                      # the four bad entries were each refused with a message
+    assert _ask_percent("tol: ", 10.0, lambda p: "", out.append) == 10.0

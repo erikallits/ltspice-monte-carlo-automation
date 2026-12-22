@@ -391,6 +391,12 @@ def main(argv=None):
     if not result.distributions:
         print("[Error] No components selected for analysis. Exiting.")
         return
+    print("Monte Carlo set-up (check this before the long run):")
+    for name, dist in result.distributions.items():
+        if hasattr(dist, "tolerance_pct"):
+            print(f"  {name:<4s} nominal {dist.nominal:g}  +/-{dist.tolerance_pct:g} %  {getattr(dist, 'kind', '')}")
+        else:
+            print(f"  {name:<4s} {dist}")
     print()
 
     circuit_for_engine = result.output_path
